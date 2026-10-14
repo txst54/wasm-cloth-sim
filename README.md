@@ -1,6 +1,6 @@
 # Cloth & Paper Simulation
 
-A Position-Based Dynamics (PBD) cloth and paper simulation implemented in Rust. Supports both WebAssembly (browser with WebGPU rendering) and native headless execution for debugging/benchmarking.
+A Position-Based Dynamics (PBD) cloth and paper simulation implemented in Rust. Supports both WebAssembly (browser with WebGPU rendering) and native headless execution for debugging/benchmarking. You can play around with the simulation on my website at https://cloth.clintwang.com. 
 
 ![image](assets/thumbnail.webp)
 
