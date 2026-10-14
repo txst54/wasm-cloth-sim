@@ -1,9 +1,16 @@
 //! Native debugging harness - headless simulation.
 
 use std::collections::HashSet;
+use std::rc::Rc;
+
+use nalgebra as na;
 
 use super::platform::init_platform;
 use crate::sim::{ClothSimCore, PaperSim, CreasePattern, Positions};
+use crate::sim::garment::{build_garment, GarmentSpec};
+use crate::sim::mesh_sdf::bake as bake_mesh_sdf;
+use crate::sim::obj_loader::ObjMesh;
+use crate::sim::{ParticleClothSim, SdfObstacle};
 use crate::params::SimParams;
 use crate::platform_log;
 use crate::platform_context::PlatformContext;
@@ -132,4 +139,141 @@ fn compute_average_position(q: &Positions) -> [f32; 3] {
         sum[2] += q[(i, 2)];
     }
     [sum[0] / n as f32, sum[1] / n as f32, sum[2] / n as f32]
+}
+
+fn compute_bounds(q: &Positions) -> ([f32; 3], [f32; 3]) {
+    let n = q.nrows();
+    let mut lo = [f32::INFINITY; 3];
+    let mut hi = [f32::NEG_INFINITY; 3];
+    for i in 0..n {
+        for k in 0..3 {
+            let v = q[(i, k)];
+            lo[k] = lo[k].min(v);
+            hi[k] = hi[k].max(v);
+        }
+    }
+    (lo, hi)
+}
+
+fn max_seam_pair_distance(q: &Positions, seam_edges: &[[u32; 2]]) -> f32 {
+    let mut m = 0.0f32;
+    for &[a, b] in seam_edges {
+        let (a, b) = (a as usize, b as usize);
+        let dx = q[(a, 0)] - q[(b, 0)];
+        let dy = q[(a, 1)] - q[(b, 1)];
+        let dz = q[(a, 2)] - q[(b, 2)];
+        m = m.max((dx * dx + dy * dy + dz * dz).sqrt());
+    }
+    m
+}
+
+/// Run a garment (2D panels + seams, see [`crate::sim::garment`]) headless:
+/// build it, optionally drape it over a body OBJ (baked to an accurate
+/// CPU-sampled SDF -- see `SdfObstacle::sampled_mesh`), step it under
+/// gravity, and print diagnostics. This is the "agentic self-iteration"
+/// entry point: run it after changing garment JSON, seam parameters, or
+/// solver settings and read the printed RESULT line rather than needing a
+/// browser.
+///
+/// `pinned` are garment-mesh vertex indices (into the combined/merged
+/// vertex array `build_garment` produces) held fixed for the whole run --
+/// e.g. a neckline or cuff, to see how the rest of the garment drapes
+/// around them. Exits the process with status 1 if the simulation produces
+/// non-finite positions (a clear, script-friendly "this config is unstable"
+/// signal).
+pub fn run_garment_headless(
+    garment_json: &str,
+    body_obj: Option<&str>,
+    steps: usize,
+    pinned: &[usize],
+    panel_offsets: &[(String, [f32; 3])],
+    params: &SimParams,
+) {
+    init_platform();
+
+    let spec: GarmentSpec = serde_json::from_str(garment_json)
+        .unwrap_or_else(|e| panic!("failed to parse garment JSON: {e}"));
+    let mut garment = build_garment(&spec).unwrap_or_else(|e| panic!("failed to build garment: {e}"));
+
+    platform_log!(
+        "Garment: {} panels, {} vertices, {} faces, {} seam pairs",
+        garment.panel_ranges.len(), garment.positions.len(), garment.faces.len(), garment.seam_edges.len(),
+    );
+    for pr in &garment.panel_ranges {
+        platform_log!("  panel '{}': vertices [{}, {})", pr.id, pr.start, pr.end);
+    }
+
+    // Panels come out of build_garment flat (z=0, at their own local 2D
+    // coordinates) -- this is the headless stand-in for the body-fit page's
+    // drag/rotate/scale gizmo: rigid-translate a named panel before the sim
+    // is built, e.g. `--panel-offset front:0,0.9,0.3 --panel-offset back:0,0.9,-0.3`
+    // to place a front/back pair around a body centered near the origin.
+    for (id, offset) in panel_offsets {
+        let range = garment.panel_ranges.iter().find(|pr| &pr.id == id)
+            .unwrap_or_else(|| panic!("--panel-offset: no panel named '{id}' (have: {:?})",
+                garment.panel_ranges.iter().map(|p| &p.id).collect::<Vec<_>>()));
+        let (start, end) = (range.start as usize, range.end as usize);
+        for p in garment.positions[start..end].iter_mut() {
+            p[0] += offset[0];
+            p[1] += offset[1];
+            p[2] += offset[2];
+        }
+    }
+
+    let mut sim = ParticleClothSim::from_mesh_with_seams(
+        &garment.positions, &garment.faces, pinned, &HashSet::new(), &garment.seam_edges,
+    );
+
+    if let Some(obj_text) = body_obj {
+        let mut mesh = ObjMesh::parse(obj_text).unwrap_or_else(|e| panic!("failed to parse body OBJ: {e}"));
+        mesh.recenter_unit();
+        let (lo, hi) = mesh.bounds();
+        platform_log!(
+            "Body OBJ: {} verts / {} faces, bbox [{:.2},{:.2},{:.2}]-[{:.2},{:.2},{:.2}] (recentered to unit scale)",
+            mesh.positions.len(), mesh.faces.len(), lo[0], lo[1], lo[2], hi[0], hi[1], hi[2],
+        );
+        let vol = Rc::new(bake_mesh_sdf(&mesh, 64, 0.10));
+        sim.add_obstacle(SdfObstacle::sampled_mesh(na::Vector3::zeros(), vol));
+        let ground_y = lo[1] - 0.05;
+        sim.add_obstacle(SdfObstacle::plane(na::Vector3::new(0.0, 1.0, 0.0), ground_y));
+    }
+
+    let start = std::time::Instant::now();
+    let log_every = (steps / 10).max(1);
+
+    for step in 0..steps {
+        PlatformContext::set_step(step);
+        sim.step(params);
+
+        for i in 0..sim.q.nrows() {
+            for k in 0..3 {
+                if !sim.q[(i, k)].is_finite() {
+                    platform_log!("RESULT: UNSTABLE (non-finite position at vertex {i}, step {step})");
+                    std::process::exit(1);
+                }
+            }
+        }
+
+        if step % log_every == 0 {
+            let avg = compute_average_position(&sim.q);
+            let (lo, hi) = compute_bounds(&sim.q);
+            let seam_d = max_seam_pair_distance(&sim.q, &garment.seam_edges);
+            platform_log!(
+                "step {step}: avg=({:.3},{:.3},{:.3}) bbox=[{:.2},{:.2},{:.2}]-[{:.2},{:.2},{:.2}] max_seam_dist={:.4}",
+                avg[0], avg[1], avg[2], lo[0], lo[1], lo[2], hi[0], hi[1], hi[2], seam_d,
+            );
+        }
+    }
+
+    let elapsed = start.elapsed();
+    let (lo, hi) = compute_bounds(&sim.q);
+    let seam_d = max_seam_pair_distance(&sim.q, &garment.seam_edges);
+    platform_log!(
+        "Completed {steps} steps in {elapsed:?} ({:.2} steps/sec)",
+        steps as f64 / elapsed.as_secs_f64(),
+    );
+    platform_log!(
+        "RESULT: ok bbox=[{:.3},{:.3},{:.3}]-[{:.3},{:.3},{:.3}] max_seam_dist={:.4}",
+        lo[0], lo[1], lo[2], hi[0], hi[1], hi[2], seam_d,
+    );
 }

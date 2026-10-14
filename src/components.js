@@ -293,23 +293,26 @@ export function ParamConstraintGroup({ label, toggle, params }) {
 }
 
 export const SIMS = [
-  { path: '/',                label: 'cloth' },
-  { path: '/paper/',           label: 'paper' },
-  { path: '/particle/',        label: 'particle cloth' },
-  { path: '/particle_paper/',  label: 'particle paper' },
-  { path: '/head/',            label: 'cloth on head' },
+  { path: '/',                    label: 'cloth' },
+  { path: '/paper/',              label: 'paper' },
+  { path: '/particle/',           label: 'particle cloth' },
+  { path: '/particle_paper/',     label: 'particle paper' },
+  { path: '/head/',               label: 'cloth on head' },
+  { path: '/garment_designer/',   label: 'garment designer' },
+  { path: '/body_fit/',           label: 'body fit' },
+  { path: '/automaton/',          label: 'automaton' },
 ]
 
 /** NavPanel — fixed top-right links to the other simulations. */
 export function NavPanel() {
   const here = location.pathname
   const isCurrent = (p) => {
-    if (p === '/')               return here === '/' || (!here.startsWith('/paper/') && !here.startsWith('/particle/') && !here.startsWith('/head/'))
+    if (p === '/') {
+      return here === '/' || !SIMS.slice(1).some(s => here.startsWith(s.path))
+    }
     if (p === '/particle_paper/') return here.startsWith('/particle_paper/')
     if (p === '/particle/')       return here.startsWith('/particle/') && !here.startsWith('/particle_paper/')
-    if (p === '/paper/')          return here.startsWith('/paper/')
-    if (p === '/head/')           return here.startsWith('/head/')
-    return false
+    return here.startsWith(p)
   }
 
   const panel = el('div', 'fixed top-4 right-4 z-10 bg-black/75 backdrop-blur-sm text-white rounded-xl p-3 text-xs font-mono select-none')

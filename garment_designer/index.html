@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>psim — garment designer</title>
+    <meta name="description" content="Draw 2D flat cloth panels and stitch them together with seams, export a garment for the body-fit simulator." />
+
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+      html, body { margin: 0; background: #14161a; height: 100%; }
+      #layout { display: flex; height: 100vh; }
+      #canvas { flex: 1 1 70%; background: #14161a; cursor: crosshair; }
+      #preview-pane { flex: 1 1 30%; border-left: 1px solid rgba(255,255,255,0.1); display: flex; flex-direction: column; }
+      #preview-title { color: rgba(255,255,255,0.5); font: 11px monospace; padding: 6px 10px; }
+      #preview { flex: 1; background: #0c0d10; }
+    </style>
+  </head>
+  <body>
+    <div id="layout">
+      <canvas id="canvas" width="1400" height="1000"></canvas>
+      <div id="preview-pane">
+        <div id="preview-title">flat-pattern preview (triangulated, yellow = seams)</div>
+        <canvas id="preview" width="500" height="1000"></canvas>
+      </div>
+    </div>
+    <script type="module" src="/src/garment_designer.js"></script>
+  </body>
+</html>

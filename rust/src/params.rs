@@ -29,6 +29,16 @@ pub struct SimParams {
     /// Used only when `use_distance_constraints = true`.
     pub bend_compliance:    f64,
 
+    /// Garment seams (see `crate::sim::garment`): solved independently of
+    /// `stretch_enabled` via their own zero-rest-length distance constraint,
+    /// so "stitches active, fabric stretch off" is expressible.
+    pub seam_enabled:    bool,
+    /// XPBD compliance α for seam constraints in `ParticleClothSim::step`.
+    /// Smaller = stiffer ("more sewn shut"). Not used by `relax_seams`
+    /// (the body-fit setup-mode preview), which takes its own alpha/rest
+    /// directly since it isn't a real timestep.
+    pub seam_compliance: f64,
+
     pub pulling_enabled:   bool,
     pub pulling_weight:    f64,
     pub pulling_area:     u32,
@@ -78,6 +88,9 @@ impl Default for SimParams {
             bending_enabled:  true,
             bending_weight:   0.5,
             bend_compliance:    1e-6,
+
+            seam_enabled:    true,
+            seam_compliance: 1e-7,
 
             pulling_enabled:  true,
             pulling_weight:   0.1,

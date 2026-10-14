@@ -82,6 +82,13 @@ pub fn ray_plane_intersect(
     ])
 }
 
+/// World-space ray `(origin, unit direction)` through NDC point `(nx, ny)`.
+pub fn ray_from_ndc(nx: f32, ny: f32, camera: &Camera) -> ([f32; 3], [f32; 3]) {
+    let near = unproject(nx, ny, 0.0, &camera.inv_view_proj);
+    let far  = unproject(nx, ny, 1.0, &camera.inv_view_proj);
+    (camera.eye, normalize3(sub3(far, near)))
+}
+
 fn unproject(nx: f32, ny: f32, nz: f32, inv_vp: &[[f32; 4]; 4]) -> [f32; 3] {
     let clip = [nx, ny, nz, 1.0f32];
     let mut w = [0.0f32; 4];

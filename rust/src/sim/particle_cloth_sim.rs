@@ -51,6 +51,15 @@ pub struct ParticleClothSim {
     pub stretch_lambda: Vec<f32>,
     pub bend_lambda:    Vec<f32>,
 
+    /// Garment stitches (see `crate::sim::garment`): kept separate from
+    /// `edges` (rather than folded in) so they can be solved independently
+    /// of `stretch_enabled` -- e.g. the body-fit setup preview wants
+    /// "stitches active, everything else off" via `relax_seams`, and the
+    /// real running simulation wants its own compliance (`seam_compliance`)
+    /// distinct from fabric stiffness.
+    pub seam_edges:  Vec<[u32; 2]>,
+    pub seam_lambda: Vec<f32>,
+
     /// Topological 1-ring per vertex. Used to skip adjacent particles in
     /// self-contact (otherwise structural neighbors would constantly collide).
     pub one_ring:   Vec<HashSet<u32>>,
@@ -140,6 +149,7 @@ impl ParticleClothSim {
             q, q_prev, q_pred, q_rest, v, w, r, r_max,
             faces, edges, edge_rest, diamonds, diamond_rest,
             stretch_lambda, bend_lambda, one_ring,
+            seam_edges: Vec::new(), seam_lambda: Vec::new(),
             hash, obstacles: Vec::new(),
             contact_pairs: Vec::new(),
             clicked_vertex: None, mouse_pos: [0.0; 3],
@@ -156,6 +166,26 @@ impl ParticleClothSim {
         faces_in:  &[[u32; 3]],
         pinned:    &[usize],
         skip_bend_edges: &HashSet<(u32, u32)>,
+    ) -> Self {
+        Self::from_mesh_with_seams(positions, faces_in, pinned, skip_bend_edges, &[])
+    }
+
+    /// Like [`Self::from_mesh`], but additionally welds pairs of vertices
+    /// together with a seam constraint (garment stitching: see
+    /// [`crate::sim::garment`]). Seam pairs are:
+    ///  - kept in their own `seam_edges` array, solved independently of
+    ///    `stretch_enabled`/regular fabric edges (see `step` and
+    ///    `relax_seams`) via `params.seam_compliance`;
+    ///  - excluded from self-collision (`one_ring`), since two freshly-sewn
+    ///    coincident particles are not real self-intersection;
+    ///  - never given a bending diamond, since `build_diamonds` only looks
+    ///    at `faces` and a seam is not a face edge.
+    pub fn from_mesh_with_seams(
+        positions: &[[f32; 3]],
+        faces_in:  &[[u32; 3]],
+        pinned:    &[usize],
+        skip_bend_edges: &HashSet<(u32, u32)>,
+        seam_edges: &[[u32; 2]],
     ) -> Self {
         let num_verts = positions.len();
 
@@ -178,9 +208,9 @@ impl ParticleClothSim {
             faces[(fi, 0)] = f[0]; faces[(fi, 1)] = f[1]; faces[(fi, 2)] = f[2];
         }
 
-        let edges     = build_edges(&faces);
+        let edges = build_edges(&faces);
         let diamonds_all = build_diamonds(&faces);
-        let one_ring  = build_vertex_neighbors(&faces, num_verts);
+        let mut one_ring  = build_vertex_neighbors(&faces, num_verts);
 
         // Drop any diamond whose shared edge is in skip_bend_edges.
         let diamonds: Vec<[u32; 4]> = diamonds_all.into_iter()
@@ -193,13 +223,29 @@ impl ParticleClothSim {
         let edge_rest: Vec<f32> = edges.iter()
             .map(|&[a, b]| (q.row(a as usize) - q.row(b as usize)).norm())
             .collect();
+        let avg_edge = if edge_rest.is_empty() { 0.05 } else {
+            edge_rest.iter().sum::<f32>() / edge_rest.len() as f32
+        };
+
+        // Seams (garment stitches): kept as their own array (not appended to
+        // `edges`) so they can be solved independently of `stretch_enabled`.
+        // Excluded from self-collision via `one_ring` so the contact solver
+        // doesn't fight the seam trying to hold two "overlapping" particles
+        // apart.
+        let mut clean_seam_edges = Vec::with_capacity(seam_edges.len());
+        for &[a, b] in seam_edges {
+            let (au, bu) = (a as usize, b as usize);
+            if au >= num_verts || bu >= num_verts || au == bu { continue; }
+            one_ring[au].insert(b);
+            one_ring[bu].insert(a);
+            clean_seam_edges.push([a, b]);
+        }
+        let seam_lambda = vec![0.0f32; clean_seam_edges.len()];
+
         let diamond_rest: Vec<f32> = diamonds.iter()
             .map(|&[_, _, c, d]| (q.row(c as usize) - q.row(d as usize)).norm())
             .collect();
 
-        let avg_edge = if edge_rest.is_empty() { 0.05 } else {
-            edge_rest.iter().sum::<f32>() / edge_rest.len() as f32
-        };
         let r_val = 0.45 * avg_edge;
         let r = vec![r_val; num_verts];
         let r_max = r_val;
@@ -214,6 +260,7 @@ impl ParticleClothSim {
             q, q_prev, q_pred, q_rest, v, w, r, r_max,
             faces, edges, edge_rest, diamonds, diamond_rest,
             stretch_lambda, bend_lambda, one_ring,
+            seam_edges: clean_seam_edges, seam_lambda,
             hash, obstacles: Vec::new(),
             contact_pairs: Vec::new(),
             clicked_vertex: None, mouse_pos: [0.0; 3],
@@ -222,6 +269,100 @@ impl ParticleClothSim {
     }
 
     pub fn add_obstacle(&mut self, o: SdfObstacle) { self.obstacles.push(o); }
+
+    /// Set (or release) an arbitrary set of vertices as fixed-in-place pins,
+    /// independent of the single mouse-drag `clicked_vertex`. Used by the
+    /// body-fit page to hold a garment in place around a body before
+    /// "running" the simulation releases them. Pinning stores nothing about
+    /// *where* — a pinned particle simply stops moving at its current `q`,
+    /// same mechanism the XPBD step already uses for `w == 0`.
+    pub fn set_pinned(&mut self, indices: &[usize], pinned: bool) {
+        let n = self.q.nrows();
+        let weight = if pinned { 0.0 } else { 1.0 };
+        for &i in indices {
+            if i < n { self.w[i] = weight; }
+        }
+    }
+
+    /// Release every pin (`w = 1.0` everywhere). Does not affect the single
+    /// mouse-drag `clicked_vertex` pin, which is controlled separately by
+    /// `params.pin_enabled`.
+    pub fn release_all_pins(&mut self) {
+        for i in 0..self.w.len() { self.w[i] = 1.0; }
+    }
+
+    /// Pure positional relaxation: no gravity, no velocity/inertia, no
+    /// collision. Used by the body-fit "setup" preview so panels visibly
+    /// pull together at their stitches while being positioned, without the
+    /// free-floating rigid-body rotation drift that comes from running full
+    /// velocity-integrated dynamics on an otherwise entirely unconstrained
+    /// system (no gravity, no collision, no pins to anchor it) — sequential
+    /// Gauss-Seidel correction on such a system injects a little asymmetric
+    /// angular momentum every step, and with nothing (gravity, damping,
+    /// collision) to counteract it, that drift accumulates into a visible
+    /// spin over hundreds of frames. A pure position relaxation has no
+    /// velocity to carry that drift forward, so it converges to a fixed
+    /// pose and stops.
+    ///
+    /// Also solves the *regular* structural edges (stretch) and bending
+    /// diamonds at a stiff, near-rigid compliance -- not just the seams.
+    /// Solving only seams once looked like "the mesh is severely deformed":
+    /// pulling a boundary vertex toward its stitch partner with nothing
+    /// holding it to its own panel's un-pulled neighbors tears the fabric
+    /// open right at the seam instead of the whole panel following along.
+    /// The stiff stretch/bend pass keeps each panel's own shape coherent
+    /// (its own edges stay close to their rest length) while the much
+    /// softer seam pull gradually draws the stitched boundaries together.
+    ///
+    /// `seam_rest_length` is the seam's target gap once converged: pass
+    /// something small but positive (a few percent of the garment's scale)
+    /// for a loose "not sewn shut yet" preview, or `0.0` for fully closed.
+    /// `seam_alpha`/`fabric_alpha` are plain XPBD compliances (no timestep
+    /// involved, so no `/(h*h)` scaling like `step`'s compliances get) --
+    /// larger is softer/slower to converge per call; `fabric_alpha` should
+    /// be much smaller (stiffer) than `seam_alpha` so panels keep their
+    /// drawn shape while the seam does the (slower, visible) pulling. Call
+    /// this every frame instead of `step()` while in setup mode.
+    pub fn relax_seams(&mut self, seam_rest_length: f32, seam_alpha: f32, fabric_alpha: f32, iterations: u32) {
+        for _ in 0..iterations {
+            for (ei, &[a, b]) in self.edges.iter().enumerate() {
+                let mut lambda = 0.0f32; // no real timestep here, so nothing to accumulate across calls
+                apply_distance_constraint_xpbd(
+                    &mut self.q, &self.w,
+                    a as usize, b as usize,
+                    self.edge_rest[ei], fabric_alpha,
+                    &mut lambda,
+                );
+            }
+            for (di, &[_, _, c, d]) in self.diamonds.iter().enumerate() {
+                let mut lambda = 0.0f32;
+                apply_distance_constraint_xpbd(
+                    &mut self.q, &self.w,
+                    c as usize, d as usize,
+                    self.diamond_rest[di], fabric_alpha,
+                    &mut lambda,
+                );
+            }
+            for &[a, b] in &self.seam_edges {
+                let mut lambda = 0.0f32;
+                apply_distance_constraint_xpbd(
+                    &mut self.q, &self.w,
+                    a as usize, b as usize,
+                    seam_rest_length, seam_alpha,
+                    &mut lambda,
+                );
+            }
+        }
+        // This relaxation never touches velocity, but a stray `v` left over
+        // from a previous Simulating-mode run must not leak back in once
+        // setup resumes (predict() would integrate it next time step() runs).
+        let n = self.v.nrows();
+        for i in 0..n {
+            self.v[(i, 0)] = 0.0; self.v[(i, 1)] = 0.0; self.v[(i, 2)] = 0.0;
+        }
+        self.q_prev.copy_from(&self.q);
+        self.q_pred.copy_from(&self.q);
+    }
 
     pub fn step(&mut self, params: &SimParams) {
         let dt = params.time_step as f32;
@@ -235,6 +376,9 @@ impl ParticleClothSim {
         } else { 1e30 };
         let alpha_b = if params.bending_enabled {
             (params.bend_compliance as f32) / (h * h)
+        } else { 1e30 };
+        let alpha_seam = if params.seam_enabled {
+            (params.seam_compliance as f32) / (h * h)
         } else { 1e30 };
         let alpha_c = 0.0f32; // hard contact
 
@@ -267,6 +411,7 @@ impl ParticleClothSim {
 
             for l in self.stretch_lambda.iter_mut() { *l = 0.0; }
             for l in self.bend_lambda.iter_mut()    { *l = 0.0; }
+            for l in self.seam_lambda.iter_mut()    { *l = 0.0; }
 
             // 1) Distance constraints — stretch (edges)
             if params.stretch_enabled {
@@ -288,6 +433,19 @@ impl ParticleClothSim {
                         c as usize, d as usize,
                         self.diamond_rest[di], alpha_b,
                         &mut self.bend_lambda[di],
+                    );
+                }
+            }
+
+            // 2b) Seams (garment stitches) — independent of stretch_enabled
+            // and its own compliance, since a seam isn't fabric.
+            if params.seam_enabled {
+                for (ei, &[a, b]) in self.seam_edges.iter().enumerate() {
+                    apply_distance_constraint_xpbd(
+                        &mut self.q, &self.w,
+                        a as usize, b as usize,
+                        0.0, alpha_seam,
+                        &mut self.seam_lambda[ei],
                     );
                 }
             }

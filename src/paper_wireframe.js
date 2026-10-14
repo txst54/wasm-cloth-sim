@@ -39,7 +39,7 @@ import {
 import { startSimConsole } from './sim_console.js'
 
 const USE_DC_DEFAULT = false
-const INITIAL_CP = 'hex_torso.cp'
+const INITIAL_CP = 'waterbomb_tess.cp'
 
 // Constant camera auto-rotation about a vertical axis through the model
 // centre, in degrees per second. Set to 0 to disable.

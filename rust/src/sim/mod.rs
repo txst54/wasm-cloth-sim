@@ -11,6 +11,8 @@ pub mod obj_loader;
 pub mod mesh_sdf;
 pub mod particle_cloth_sim;
 pub mod particle_paper_sim;
+pub mod garment;
+pub mod automaton;
 
 #[cfg(all(feature = "gpu", target_arch = "wasm32"))]
 pub mod particle_cloth_sim_gpu;
@@ -32,6 +34,8 @@ pub use obj_loader::ObjMesh;
 pub use mesh_sdf::{bake as bake_mesh_sdf, MeshSdfVolume};
 pub use particle_cloth_sim::ParticleClothSim;
 pub use particle_paper_sim::{ParticleHinge, ParticlePaperSim};
+pub use garment::{build_garment, GarmentSpec, MeshedGarment, PanelRange, PanelSpec, SeamSpec};
+pub use automaton::{compile as compile_automaton, export_svg as export_automaton_svg, parse as parse_automaton, pose as pose_automaton, AutomatonSpec, CompiledAutomaton, PoseResult};
 
 #[cfg(all(feature = "gpu", target_arch = "wasm32"))]
 pub use particle_cloth_sim_gpu::ParticleClothSimGpu;

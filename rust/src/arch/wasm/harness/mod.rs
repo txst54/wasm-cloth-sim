@@ -33,6 +33,9 @@ mod particle_cloth;
 mod particle_paper;
 mod paper;
 mod rigid;
+mod garment;
+mod body_fit;
+mod automaton;
 
 pub use basic_cloth::*;
 pub use combined::*;
@@ -41,6 +44,9 @@ pub use particle_cloth::*;
 pub use particle_paper::*;
 pub use paper::*;
 pub use rigid::*;
+pub use garment::*;
+pub use body_fit::*;
+pub use automaton::*;
 
 // ── Thread-locals ─────────────────────────────────────────────────────────────
 

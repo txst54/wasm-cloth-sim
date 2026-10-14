@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>psim — body fit</title>
+    <meta name="description" content="Drape a garment (front/back panels sewn at the seams) over a body mesh and simulate it. WebGPU + Rust/WASM." />
+
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+      html, body { margin: 0; height: 100%; }
+      #stage { position: relative; width: 100%; height: 100%; }
+      #canvas, #overlay { position: absolute; inset: 0; width: 100%; height: 100%; }
+      /* Purely a 2D drawing surface for the marquee-select rectangle -- must
+         never intercept pointer events, or the WebGPU canvas underneath
+         (which does the actual picking) would stop receiving them. */
+      #overlay { pointer-events: none; }
+    </style>
+  </head>
+  <body>
+    <div id="stage">
+      <canvas id="canvas" width="1920" height="1080"></canvas>
+      <canvas id="overlay" width="1920" height="1080"></canvas>
+    </div>
+    <script type="module" src="/src/body_fit.js"></script>
+  </body>
+</html>

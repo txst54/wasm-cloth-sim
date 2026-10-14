@@ -13,7 +13,7 @@ required-features = ["native"]
 
 [features]
 default = []
-native = ["serde", "serde_json"]
+native = []
 # GPU compute path for ParticleClothSim. WASM-only — enabling on a non-wasm
 # target raises a compile_error in src/sim/mod.rs.
 gpu = []
@@ -21,8 +21,11 @@ gpu = []
 [dependencies]
 nalgebra = "0.33"
 spade = "2"
-serde = { version = "1", features = ["derive"], optional = true }
-serde_json = { version = "1", optional = true }
+# Unconditional (not gated by `native`): garment JSON needs to (de)serialize
+# on both the wasm side (2D designer / body-fit pages) and the native side
+# (headless test harness), so these are small enough to just always build.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 
 # WASM-only dependencies
 [target.'cfg(target_arch = "wasm32")'.dependencies]
@@ -45,7 +48,8 @@ web-sys = { version = "0.3", features = [
     "DomRect",
     "Element",
     "Performance",
-    "console"
+    "console",
+    "CanvasRenderingContext2d"
 ] }
 wgpu = "29.0.1"
 bytemuck = { version = "1", features = ["derive"] }

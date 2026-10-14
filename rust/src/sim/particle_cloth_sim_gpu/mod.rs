@@ -154,6 +154,12 @@ fn obstacle_to_gpu(o: &SdfObstacle) -> ObstacleGpu {
             (4u32,
              [bounds_min.x, bounds_min.y, bounds_min.z, 0.0],
              [bounds_max.x, bounds_max.y, bounds_max.z, 0.0]),
+        // Not expected on the GPU path (it's the native-headless-only CPU
+        // sampler) — fall back to its bounding box rather than panic.
+        SignedDistanceField::SampledMesh { ref volume } =>
+            (4u32,
+             [volume.bounds_min[0], volume.bounds_min[1], volume.bounds_min[2], 0.0],
+             [volume.bounds_max[0], volume.bounds_max[1], volume.bounds_max[2], 0.0]),
     };
     ObstacleGpu {
         center: [o.center.x, o.center.y, o.center.z, 0.0],
