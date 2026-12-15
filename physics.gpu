@@ -13,8 +13,8 @@ param radius_scale = .45 in .1..0.6
 param pin = true
 
 let sheet, topo, q, v, prev, pred, normal, latest = [nil,nil,nil,nil,nil,nil,nil,nil]
-let picked = -1, goal = vec3(0)
-fn reset()
+let picked: int = -1, goal = vec3(0)
+fn reset() -> void
   let n = round(resolution); sheet = grid(n, (0, 1.5, 0), 1.8); topo = topology(sheet)
   sheet.color = [vec3(.85 - .1 * ((x + y) % 2)) for y in n for x in n]
   q = sheet.pos.concat(); latest = sheet.pos; picked = -1
@@ -23,19 +23,20 @@ reset()
 on key "r": reset()
 on change "resolution": reset()
 
-fn constrain(pairs, compliance, h)
+type Constraint = vec3  // particle indices a, b and rest length
+fn constrain(pairs: Constraint[], compliance: float, h: float) -> void
   gpu for a, b, rest in pairs
     let d = q[b] - q[a], l = length(d)
     if l > 1e-12
       let shift = (rest - l) / (2 + compliance / (h * h)) * (d / l)
       q[a] -= shift; q[b] += shift
 
-fn friction(delta, axis, impulse, mass)
+fn friction(delta: vec3, axis: vec3, impulse: float, mass: float) -> vec3
   let t = delta - dot(delta, axis) * axis, l = length(t)
   if l > 1e-8: return min(l / mass, .3 * impulse) * (t / l)
   return vec3(0)
 
-fn stepCloth()
+fn stepCloth() -> void
   let count = q.len, h = vec2(time_step).x / round(substeps), r = vec2(radius_scale).x * topo.meanLength
   let diameter = 2 * r, neighbors = topo.neighbors, rest = sheet.pos
   gpu for i in count
