@@ -1,0 +1,104 @@
+// R resets. Drag to pin, orbit with arrows and move with WASD.
+canvas(1920, 1080, clear: vec3(.05), antialias: false, title: "Particle Cloth + SDF")
+param resolution = 120 in 4..200
+param time_step = .005 in .0005..0.05
+param substeps = 5 in 1..80
+param damping = .0005 in 0..0.5
+param gravity = true
+param g = -9.8 in -20..0
+param stretch = true
+param stretch_log = 10 in 2..12 "stretch compliance (1e-x)"
+param bending = true
+param bend_log = 10 in 2..12 "bend compliance (1e-x)"
+param self_collision = true
+param radius_scale = .45 in .1..0.6
+param pin = true
+
+let sheet, topo, q, v, prev, pred, normal, latest = [nil,nil,nil,nil,nil,nil,nil,nil]
+let picked = -1, goal = vec3(0)
+fn reset()
+  let n = round(resolution); sheet = grid(n, (0, 1.5, 0), 1.8); topo = topology(sheet)
+  sheet.color = [vec3(.85 - .1 * ((x + y) % 2)) for y in n for x in n]
+  q = sheet.pos.concat(); latest = sheet.pos; picked = -1
+  v = fill(n*n, vec3(0)); prev = fill(n*n, vec3(0)); pred = fill(n*n, vec3(0)); normal = fill(n*n, vec3(0))
+reset()
+on key "r": reset()
+on change "resolution": reset()
+
+fn constrain(pairs, compliance, h)
+  gpu for a, b, rest in pairs
+    let d = q[b] - q[a], l = length(d)
+    if l > 1e-12
+      let shift = (rest - l) / (2 + compliance / (h * h)) * (d / l)
+      q[a] -= shift; q[b] += shift
+
+fn friction(delta, axis, impulse, mass)
+  let t = delta - dot(delta, axis) * axis, l = length(t)
+  if l > 1e-8: return min(l / mass, .3 * impulse) * (t / l)
+  return vec3(0)
+
+fn stepCloth()
+  let count = q.len, h = vec2(time_step).x / round(substeps), r = vec2(radius_scale).x * topo.meanLength
+  let diameter = 2 * r, neighbors = topo.neighbors, rest = sheet.pos
+  gpu for i in count
+    prev[i] = q[i]
+    v[i] = (v[i] + (0, h * g * gravity, 0)) * (1 - damping)
+    q[i] += h * v[i]; pred[i] = q[i]
+  if stretch: constrain(topo.edges, pow(10, -stretch_log), h)
+  if bending: constrain(topo.opposite, pow(10, -bend_log), h)
+  if self_collision
+    gpu for i in count
+      for j in near(q, q[i], diameter, buckets: true)
+        if j <= i or j in neighbors[i]: continue
+        let d = q[j] - q[i], limit = min(diameter, distance(rest[j], rest[i])), d2 = dot(d, d)
+        if d2 >= limit * limit or d2 < 1e-12: continue
+        let l = sqrt(d2), axis = d / l, impulse = (limit - l) / 2
+        let slip = friction((q[i] - pred[i]) - (q[j] - pred[j]), axis, impulse, 2)
+        q[i] -= impulse * axis; q[j] += impulse * axis
+        q[i] -= slip; q[j] += slip
+  gpu for i in count
+    for k in 2
+      let p = q[i], depth = r - (length(p) - .4 if k == 0 else p.y + .4)
+      if depth > 0
+        let axis = normalize(p) if k == 0 else (0, 1, 0), at = p + depth * axis
+        q[i] = at - friction(at - pred[i], axis, depth, 1)
+    if pin and i == picked: q[i] = goal
+    v[i] = (q[i] - prev[i]) * (1 / h)
+
+let cam = camera(far: 100), angles = vec2(.3), center = vec3(0)
+fn move()
+  angles += .02 * (held("right") - held("left"), held("up") - held("down")); angles.y = clamp(angles.y, -1.5, 1.5)
+  let side = (sin(angles.x), cos(angles.x)) * vec2(cos(angles.y)), back = (side.x, sin(angles.y), side.y)
+  cam.aim(back, vec3(0))
+  center += vec3(.03) * ((held("d") - held("a")) * cam.right + (held("s") - held("w")) * cam.back)
+  cam.aim(center + 2 * back, center)
+fn pull(): goal = cam.unproject((mouse.pos / (1920,1080) * 2 - 1) * (1,-1), latest[picked], -cam.eye)
+on press left
+  let vp = cam.proj * lookat(cam.eye, vec3(0)), best = 1e30
+  for i, p in latest
+    let clip = vp * (p, 1), d = distance(clip.xy / clip.w, mouse.ndc)
+    if d < best: best = d; picked = i
+  pull()
+on drag left: if picked >= 0: pull()
+on release left: picked = -1
+fn received(points): if points.len == q.len: latest = points
+
+let ball = sphere(radius: .4, detail: 5), ground = grid(2,(0,-.4,0), 20), shadow_map = target(4096,4096,"depth")
+ball.normal = topology(ball).normals; ground.normal = fill(4, (0,1,0))
+let key_dir = (normalize((1,1.5,.8)), 0), fill_dir = (normalize((-.7,.4,.5)), 0), rim_dir = (normalize((0,.3,-1)), 0)
+let key_color = (1,.97,.92,0), fill_color = (.22,.27,.35,0), rim_color = (.60,.50,.38,0), ambient = (.18,.20,.24,0)
+let light_view_proj = translate((0,0,.5)) * scale((1,1,.5)) * ortho(-3,3,-3,3,.1,22.5) * lookat(9 * key_dir.xyz, vec3(0))
+on frame
+  move()
+  for k in round(substeps): stepCloth()
+  read(q, received)
+  gpu for i in q.len: normal[i] = vec3(0)
+  gpu for a, b, c in topo.faces
+    let area = cross(q[b] - q[a], q[c] - q[a]) / 16
+    normal[a] += area; normal[b] += area; normal[c] += area
+  gpu for i in q.len: normal[i] = normalize(normal[i]) if length(normal[i]) > 0 else (0,0,1)
+  let cloth = mesh(q, normal: normal, color: sheet.color, index: sheet.index)
+  for obj in [cloth, ball, ground]: draw obj with "shadow" to shadow_map, cull: false
+  draw cloth with "lit", kind: 0, cull: false
+  draw ground with "lit", kind: 0, color: vec3(.85), cull: false
+  draw ball with "lit", kind: 2, color: vec3(.85), cull: false
