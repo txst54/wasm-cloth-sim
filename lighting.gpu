@@ -1,0 +1,24 @@
+let keyDir = normalize((1,1.5,.8)), fillDir = normalize((-.7,.4,.5)), rimDir = normalize((0,.3,-1))
+let shadow = target(4096,4096,"depth")
+let light = translate((0,0,.5)) * scale((1,1,.5)) * ortho(-3,3,-3,3,.1,22.5) * lookat(9 * keyDir, vec3(0))
+fn project(pos) = light * (pos, 1)
+
+fn visibility(pos, geo)
+  let clip = project(pos), p = clip.xyz / clip.w, uv = (p.x * .5 + .5, .5 - p.y * .5)
+  if uv != clamp(uv, 0, 1) or p.z < 0 or p.z > 1: return 1
+  let bias = max(.0025 * (1 - abs(dot(geo, keyDir))), .0006), total = 0.0
+  for dy in -1..=1 for dx in -1..=1
+    total += sample(shadow, uv + (dx,dy) / shadow.size, clamp(p.z - bias, 0, 1))
+  return total / 9
+
+fn brdf(n, view, dir, tint, base, gloss)
+  let diffuse = base * tint * max(dot(n, dir), 0)
+  let spec = pow(max(dot(n, normalize(dir + view)), 0), 128) * gloss
+  return diffuse + tint * spec
+
+fn lit(pos, normal, color, gloss)
+  let view = normalize(cam.eye - pos), geo = normalize(normal), n = -geo if dot(geo, view) < 0 else geo
+  let keyLight = brdf(n, view, keyDir, (1,.97,.92), color, gloss) * visibility(pos, geo)
+  let fillLight = brdf(n, view, fillDir, (.22,.27,.35), color, gloss)
+  let rim = (.6,.5,.38) * pow(1 - max(dot(n, view), 0), 3) * max(dot(n, rimDir), 0) * color
+  return (.18,.20,.24) * color + keyLight + fillLight + rim

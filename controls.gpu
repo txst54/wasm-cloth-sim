@@ -1,0 +1,17 @@
+let cam = camera(far: 100), angles = vec2(.3), center = vec3(0)
+fn move()
+  angles += .02 * (held("right") - held("left"), held("up") - held("down")); angles.y = clamp(angles.y, -1.5, 1.5)
+  let side = (sin(angles.x), cos(angles.x)) * vec2(cos(angles.y)), back = (side.x, sin(angles.y), side.y)
+  cam.aim(back, vec3(0))
+  center += vec3(.03) * ((held("d") - held("a")) * cam.right + (held("s") - held("w")) * cam.back)
+  cam.aim(center + 2 * back, center)
+fn pull(): goal = cam.unproject((mouse.pos / (1920,1080) * 2 - 1) * (1,-1), latest[picked], -cam.eye)
+on press left
+  let vp = cam.proj * lookat(cam.eye, vec3(0)), best = 1e30
+  for i, p in latest
+    let clip = vp * (p, 1), d = distance(clip.xy / clip.w, mouse.ndc)
+    if d < best: best = d; picked = i
+  pull()
+on drag left: if picked >= 0: pull()
+on release left: picked = -1
+fn received(points): if points.len == q.len: latest = points
