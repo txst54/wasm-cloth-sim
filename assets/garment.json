@@ -1,0 +1,13 @@
+{
+  "panels": [
+    {"id": "front", "boundary": [[-0.55, 0.0], [0.55, 0.0], [0.55, 0.85], [0.22, 0.85], [0.15, 1.0], [-0.15, 1.0], [-0.22, 0.85], [-0.55, 0.85]]},
+    {"id": "back", "boundary": [[-0.55, 0.0], [0.55, 0.0], [0.55, 0.85], [0.22, 0.85], [0.15, 1.0], [-0.15, 1.0], [-0.22, 0.85], [-0.55, 0.85]]}
+  ],
+  "seams": [
+    {"panel_a": 0, "chain_a": [1, 2], "panel_b": 1, "chain_b": [1, 2], "stitch_count": 8},
+    {"panel_a": 0, "chain_a": [7, 0], "panel_b": 1, "chain_b": [7, 0], "stitch_count": 8},
+    {"panel_a": 0, "chain_a": [2, 3], "panel_b": 1, "chain_b": [2, 3], "stitch_count": 4},
+    {"panel_a": 0, "chain_a": [6, 7], "panel_b": 1, "chain_b": [6, 7], "stitch_count": 4}
+  ],
+  "target_edge_length": 0.06
+}

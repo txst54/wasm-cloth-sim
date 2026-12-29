@@ -5,22 +5,28 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>psim — paper folding simulation</title>
-    <meta name="description" content="Real-time GPU origami / paper folding simulation. Drives crease-pattern fold angles with bending constraints, evaluating a triangle-mesh paper model on the GPU via WebGPU and Rust/WASM." />
+    <meta name="description" content="Real-time origami simulation. Folds crease patterns with XPBD hinges on the GPU, lit by the sun or by ReSTIR global illumination. Runs in the browser on WebGPU, written in wgpudl." />
 
     <meta property="og:type" content="website" />
     <meta property="og:title" content="psim — paper folding simulation" />
-    <meta property="og:description" content="Real-time GPU origami / paper folding simulation. Drives crease-pattern fold angles with bending constraints, evaluating a triangle-mesh paper model on the GPU via WebGPU and Rust/WASM." />
+    <meta property="og:description" content="Real-time origami simulation. Folds crease patterns with XPBD hinges on the GPU, lit by the sun or by ReSTIR global illumination. Runs in the browser on WebGPU, written in wgpudl." />
     <meta property="og:image" content="/sphere.png" />
 
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="psim — paper folding simulation" />
-    <meta name="twitter:description" content="Real-time GPU origami / paper folding simulation. Drives crease-pattern fold angles with bending constraints, evaluating a triangle-mesh paper model on the GPU via WebGPU and Rust/WASM." />
+    <meta name="twitter:description" content="Real-time origami simulation. Folds crease patterns with XPBD hinges on the GPU, lit by the sun or by ReSTIR global illumination. Runs in the browser on WebGPU, written in wgpudl." />
     <meta name="twitter:image" content="/sphere.png" />
 
-    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="../ui.css" />
   </head>
   <body>
-    <canvas id="canvas" width="1920" height="1080"></canvas>
-    <script type="module" src="/src/paper.js"></script>
+    <gpu-app src="../paper.gpu"></gpu-app>
+    <script type="module">
+      import { start, picker, give, button, press } from '../ui.js'
+      start('Paper', sections => {
+        sections.get('Pattern').append(picker('or open a .cp file', '.cp,.txt', (name, bytes) => give('custom.cp', bytes)))
+        sections.get('Pattern').append(button('reset (r)', () => press('r')))
+      })
+    </script>
   </body>
 </html>

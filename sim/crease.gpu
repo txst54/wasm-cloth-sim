@@ -1,0 +1,199 @@
+// Reads a .cp crease pattern and turns it into a triangle mesh with hinges.
+//
+// Each line of the file is `type x1 y1 x2 y2`. The lines are cut where they
+// meet, the facets between them are traced from the resulting graph, and each
+// facet is triangulated on its own. Every crease is therefore a mesh edge, and
+// no paper appears outside the outline.
+BORDER := 1
+MOUNTAIN := 2
+VALLEY := 3
+FLAT := 4        // drawn in the file, but not folded
+FACET := 5       // added by the triangulation
+MERGE := .0004   // points closer than this are the same point
+HALF := .9       // the pattern is scaled to fit -HALF..HALF
+MAX_TRIANGLES := 30000
+
+STRIDE := 1000003
+let points = [], triangles = [], kinds = {}
+let cells = {}, rows = [], ends = [], cuts = []   // scratch, shared because lists are passed by value
+
+fn link(a: float, b: float) -> float = min(a,b)*STRIDE + max(a,b)
+fn side(a, b, c) -> float = (b.x-a.x)*(c.y-a.y) - (b.y-a.y)*(c.x-a.x)
+
+// The index of the vertex at p, added if there is none yet.
+fn vertex(p) -> float
+  let x = floor(p.x/MERGE/4), y = floor(p.y/MERGE/4)
+  for i in -1..=1 for j in -1..=1
+    let near = cells[(x+i)*100003 + y+j]
+    if near != nil and distance(points[near],p) < MERGE: return near
+  cells[x*100003 + y] = points.len
+  points.push(p)
+  return points.len-1
+
+fn readLines(source)
+  let rows = []
+  for line in source.lines()
+    let w = line.words()
+    if w.len < 5: continue
+    let kind = num(w[0])
+    if kind == nil: continue
+    rows.push([kind, (num(w[1]),num(w[2])), (num(w[3]),num(w[4]))])
+  if rows.len == 0: return []
+  let ends = rows.map(r -> r[1]).concat(rows.map(r -> r[2]))
+  let low = min(ends), high = max(ends), middle = (low+high)/2, unitSize = 2*HALF/max(high-low)
+  return [[r[0], (r[1]-middle)*unitSize, (r[2]-middle)*unitSize] for r in rows]
+
+// Cut every line at the points where another one touches or crosses it.
+fn cutLines() -> void
+  let size = 40/(2*HALF), buckets = {}
+  ends = []; cuts = []
+  for i, r in rows
+    ends.push([vertex(r[1]), vertex(r[2])]); cuts.push([])
+    let low = floor((min(r[1],r[2])+HALF)*size-.01), high = floor((max(r[1],r[2])+HALF)*size+.01)
+    for x in low.x..=high.x for y in low.y..=high.y
+      let key = x*1000+y
+      if buckets[key] == nil: buckets[key] = [i]
+      else: buckets[key].push(i)
+  let seen = {}
+  for list in buckets.values()
+    for n, i in list for m in n+1..list.len
+      let j = list[m], pair = i*100003+j
+      if seen[pair]: continue
+      seen[pair] = true
+      let a = rows[i][1], ab = rows[i][2]-a, c = rows[j][1], cd = rows[j][2]-c
+      let across = ab.x*cd.y - ab.y*cd.x, gap = c-a
+      if abs(across) < .00001*length(ab)*length(cd)
+        for e in ends[j]: cutAt(i, e)
+        for e in ends[i]: cutAt(j, e)
+        continue
+      let t = (gap.x*cd.y - gap.y*cd.x)/across, u = (gap.x*ab.y - gap.y*ab.x)/across
+      let ta = MERGE/length(ab), ua = MERGE/length(cd)
+      if t < -ta or t > 1+ta or u < -ua or u > 1+ua: continue
+      let e = vertex(a+t*ab)
+      cutAt(i, e); cutAt(j, e)
+  for i, r in rows
+    let list = [[0,ends[i][0]]].concat(cuts[i].sort(c -> c[0]), [[1,ends[i][1]]])
+    for k in 1..list.len
+      let a = list[k-1][1], b = list[k][1]
+      if a == b: continue
+      let key = link(a,b)
+      if kinds[key] == nil or r[0] == BORDER or kinds[key] == FLAT: kinds[key] = r[0]
+fn cutAt(i: float, e: float) -> void
+  if e == ends[i][0] or e == ends[i][1]: return
+  let a = rows[i][1], ab = rows[i][2]-a, p = points[e]-a, t = dot(p,ab)/dot(ab,ab)
+  if t > 0 and t < 1 and length(p-t*ab) < MERGE*1.5: cuts[i].push([t,e])
+
+// Walk around every facet, keeping it on the left.
+fn facets()
+  let around = [[] for p in points]
+  for key in kinds.keys()
+    let a = floor(key/1000003), b = key%1000003
+    around[a].push(b); around[b].push(a)
+  // A line that ends inside a facet does not divide it.
+  let loose = [i for i, near in around if near.len == 1]
+  while loose.len
+    let a = loose.pop()
+    if around[a].len != 1: continue
+    let b = around[a][0]
+    around[a] = []; around[b] = [n for n in around[b] if n != a]
+    kinds.remove(link(a,b))
+    if around[b].len == 1: loose.push(b)
+  let next = {}
+  for v, near in around
+    let sorted = near.sort(n -> atan2(points[n].y-points[v].y, points[n].x-points[v].x))
+    for i, u in sorted: next[u*1000003+v] = sorted[i-1]
+  let done = {}, loops = []
+  for start in next.keys()
+    if done[start]: continue
+    let loop = [], u = floor(start/1000003), v = start%1000003
+    while not done[u*1000003+v]
+      done[u*1000003+v] = true
+      loop.push(u)
+      let w = next[u*1000003+v]
+      u = v; v = w
+    let area = 0, first = points[loop[0]]
+    for i in 2..loop.len: area += side(first,points[loop[i-1]],points[loop[i]])
+    if area > .000001: loops.push(loop)
+  return loops
+
+// Cut off the best shaped ear until a triangle is left.
+fn triangulate(loop)
+  let rest = loop, out = []
+  while rest.len > 2
+    let best = -1, score = 0, n = rest.len
+    for i in n
+      let a = points[rest[i-1]], b = points[rest[i]], c = points[rest[(i+1)%n]]
+      let area = side(a,b,c)
+      if area < .0000001: continue
+      let shape = area/max(dot(b-a,b-a),dot(c-b,c-b),dot(a-c,a-c))
+      if shape <= score: continue
+      let clear = true
+      for k in n
+        if k == i or k == (i+1)%n or k == (i+n-1)%n: continue
+        let p = points[rest[k]]
+        if side(a,b,p) > -.0000001 and side(b,c,p) > -.0000001 and side(c,a,p) > -.0000001: clear = false; break
+      if clear: best = i; score = shape
+    if best < 0: break
+    out.push((rest[best-1],rest[best],rest[(best+1)%n]))
+    rest = [r for i, r in rest if i != best]
+  return out
+
+// Split every triangle into k*k smaller ones that share their edge points.
+fn subdivide(k: float) -> void
+  if k < 2: return
+  let old = triangles, along = {}, split = {}
+  triangles = []
+  for t in old
+    let id = {}
+    for corner, a, b in [(t.x,t.y),(t.y,t.z),(t.z,t.x)]
+      let key = link(a,b), low = min(a,b), high = max(a,b)
+      if along[key] == nil
+        along[key] = points.len
+        let from = points[low], step = (points[high]-from)/k, kind = kinds[key], last = low
+        for i in 1..k
+          points.push(from+i*step)
+          split[link(last,points.len-1)] = kind
+          last = points.len-1
+        split[link(last,high)] = kind
+    let first = points.len, a = points[t.x], ab = (points[t.y]-a)/k, ac = (points[t.z]-a)/k
+    for i in 0..=k for j in 0..=(k-i)
+      let at = 0
+      if i == 0 and j == 0: at = t.x
+      else if i == k: at = t.y
+      else if j == k: at = t.z
+      else if j == 0: at = edgePoint(along,t.x,t.y,i,k)
+      else if i == 0: at = edgePoint(along,t.x,t.z,j,k)
+      else if i+j == k: at = edgePoint(along,t.y,t.z,j,k)
+      else: at = points.len; points.push(a+i*ab+j*ac)
+      id[i*1000+j] = at
+    for i in 0..k for j in 0..(k-i)
+      triangles.push((id[i*1000+j],id[(i+1)*1000+j],id[i*1000+j+1]))
+      if i+j < k-1: triangles.push((id[(i+1)*1000+j],id[(i+1)*1000+j+1],id[i*1000+j+1]))
+  kinds = split
+fn edgePoint(along, a: float, b: float, i: float, k: float) -> float
+  let first = along[link(a,b)]
+  return first+i-1 if a < b else first+k-1-i
+
+// Fills points, triangles and kinds. `detail` is the number of mesh edges
+// across the sheet; the creases alone set a lower limit.
+fn load(source, detail: float) -> void
+  points = []; triangles = []; kinds = {}; cells = {}
+  rows = readLines(source)
+  cutLines()
+  for loop in facets(): triangles.extend(triangulate(loop))
+  let total = 0
+  for t in triangles: total += distance(points[t.x],points[t.y]) + distance(points[t.y],points[t.z]) + distance(points[t.z],points[t.x])
+  let wanted = round(total/(3*max(1,triangles.len)) * detail/(2*HALF))
+  subdivide(clamp(wanted, 1, max(1,floor(sqrt(MAX_TRIANGLES/max(1,triangles.len))))))
+
+// One entry for each edge with a triangle on both sides: the edge a b and the
+// opposite corners c (of the triangle that runs from b to a) and d.
+fn hinges()
+  let across = {}, out = []
+  for t in triangles for e, a, b, c in [(t.x,t.y,t.z),(t.y,t.z,t.x),(t.z,t.x,t.y)]: across[a*1000003+b] = c
+  for key in across.keys()
+    let a = floor(key/1000003), b = key%1000003
+    if a > b: continue
+    let c = across[b*1000003+a]
+    if c != nil: out.push((a,b,c,across[key]))
+  return out

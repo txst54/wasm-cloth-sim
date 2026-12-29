@@ -1,0 +1,48 @@
+// Camera and picking. Drag a point of the cloth with the left button. Drag
+// empty space or use the right button or the arrow keys to turn, WASD to move
+// and the wheel to zoom.
+let cam = camera(far: 200, fov: 45), target = vec3(0), angles = vec2(.3), reach = 2.6
+let changed = true, spin = 0, turnKeys = true
+let latest = [vec3(0)], picked: int = -1, goal = vec3(0), lowest = -10
+
+fn frameAt(center: vec3, distance: float, yaw: float = .3, pitch: float = .3) -> void
+  target = center; reach = distance; angles = (yaw,pitch); place()
+fn place() -> void
+  let back = (sin(angles.x)*cos(angles.y), sin(angles.y), cos(angles.x)*cos(angles.y))
+  let eye = target+reach*back
+  cam.aim((eye.x,max(eye.y,lowest),eye.z), target)
+  changed = true
+fn walk() -> void
+  let turn = (held("right")-held("left"), held("up")-held("down")) if turnKeys else vec2(0)
+  let move = (held("d")-held("a"))*cam.right + (held("s")-held("w"))*cam.back
+  if spin != 0: turn = (turn.x+spin*dt/.02,turn.y)
+  if length(turn) == 0 and length(move) == 0: return
+  let pace = min(dt,.05)*60
+  angles = (angles.x+.02*turn.x*(pace if spin == 0 else 1), clamp(angles.y+.02*pace*turn.y,-1.4,1.5))
+  target += .02*pace*reach/2*move
+  place()
+
+fn received(points) -> void: if points.len == latest.len: latest = points
+// Take the vertex nearest to the pointer, if one is close enough.
+fn grab(range: float = .07) -> void
+  let vp = cam.viewproj, best = range, wide = width/height
+  picked = -1
+  let depth = 1000
+  for i, p in latest
+    let clip = vp*(p,1)
+    if clip.w <= 0: continue
+    let d = length((clip.xy/clip.w-mouse.ndc)*(wide,1))
+    if d < best and clip.w < depth+.4: best = max(d,.012); picked = i; depth = clip.w
+  if picked >= 0: goal = latest[picked]
+fn pull() -> void: goal = cam.unproject(mouse.ndc, goal, cam.back)
+fn turn() -> void
+  angles = (angles.x-.005*mouse.dx, clamp(angles.y+.005*mouse.dy,-1.4,1.5)); place()
+
+let grabs = true
+on press left: if grabs: grab()
+on drag left
+  if picked >= 0: pull()
+  else if grabs: turn()
+on drag right: turn()
+on release left: picked = -1
+on wheel: reach = clamp(reach*exp(.001*mouse.wheel),.3,20); place()

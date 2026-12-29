@@ -1,0 +1,11 @@
+// Origami: a crease pattern folded by XPBD hinges.
+canvas(title: "psim — paper folding simulation")
+import "sim/origami.gpu"
+
+world.groundHeight = -1.0
+view.frameAt((0,-.1,0), 3.2, .5, .32); view.lowest = -.9
+rebuild()
+on frame
+  view.walk()
+  for k in body.due(): simulate()
+  show()

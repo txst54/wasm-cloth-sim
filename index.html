@@ -5,22 +5,25 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>psim — cloth simulation</title>
-    <meta name="description" content="Real-time GPU cloth simulation using XPBD with distance and dihedral bending constraints, self-collision, and interactive pulling. Runs in the browser via WebGPU and Rust/WASM." />
+    <meta name="description" content="Real-time cloth simulation using XPBD with distance and shape-matching constraints, self-collision, interactive pulling and optional ReSTIR global illumination. Runs in the browser on WebGPU, written in wgpudl." />
 
     <meta property="og:type" content="website" />
     <meta property="og:title" content="psim — cloth simulation" />
-    <meta property="og:description" content="Real-time GPU cloth simulation using XPBD with distance and dihedral bending constraints, self-collision, and interactive pulling. Runs in the browser via WebGPU and Rust/WASM." />
+    <meta property="og:description" content="Real-time cloth simulation using XPBD with distance and shape-matching constraints, self-collision, interactive pulling and optional ReSTIR global illumination. Runs in the browser on WebGPU, written in wgpudl." />
     <meta property="og:image" content="/sphere.png" />
 
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="psim — cloth simulation" />
-    <meta name="twitter:description" content="Real-time GPU cloth simulation using XPBD with distance and dihedral bending constraints, self-collision, and interactive pulling. Runs in the browser via WebGPU and Rust/WASM." />
+    <meta name="twitter:description" content="Real-time cloth simulation using XPBD with distance and shape-matching constraints, self-collision, interactive pulling and optional ReSTIR global illumination. Runs in the browser on WebGPU, written in wgpudl." />
     <meta name="twitter:image" content="/sphere.png" />
 
-    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="ui.css" />
   </head>
   <body>
-    <canvas id="canvas" width="1920" height="1080"></canvas>
-    <script type="module" src="/src/main.js"></script>
+    <gpu-app src="cloth.gpu"></gpu-app>
+    <script type="module">
+      import { start, button, press } from './ui.js'
+      start('Cloth', sections => sections.get('Cloth').append(button('reset (r)', () => press('r'))))
+    </script>
   </body>
 </html>

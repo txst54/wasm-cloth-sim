@@ -1,0 +1,116 @@
+// Soft self-collision for folded sheets. Vertices are kept off facets and edges
+// off edges, by a thin gap. It is meant to give way:
+//
+//   - The gap shrinks near a crease, in proportion to how close the two points
+//     are on the flat sheet. A gap of full size there would hold the crease open.
+//   - Contacts that meet in a vertex are averaged, and a call moves a vertex by
+//     a limited distance only.
+//   - A push stops vertices that come closer, but gives them no speed of their
+//     own. Otherwise a deep overlap would throw the sheet.
+//
+// Only the outlines of facets are tested against each other: a flat facet
+// cannot touch anything with an inner edge before a vertex or its outline does.
+// A contact pushes back to the side on which the last call ended.
+//
+// Joins the namespace of the page. Needs `body`, and `tree` over body.faces.
+CLOSE := .12            // the gap per distance on the flat sheet
+let outline = [vec2(0)], outlined = [0]     // edges, and the corners of the tree where one starts
+let shove = [vec3(0)], hits = [0], last = [vec3(0)]   // last: after the call before
+
+fn overlaps(node: float, low: vec3, high: vec3) -> bool = max(tree.low[node].xyz-high) <= 0 and max(low-tree.high[node].xyz) <= 0
+
+// The part of p over the triangle, as the weights of b and c.
+fn over(p: vec3, a: vec3, b: vec3, c: vec3) -> vec2
+  let u = b-a, w = c-a, r = p-a, uu = dot(u,u), uw = dot(u,w), ww = dot(w,w), ru = dot(r,u), rw = dot(r,w)
+  let det = uu*ww-uw*uw
+  if det <= .000000000001: return (-1,-1)
+  return (ww*ru-uw*rw, uu*rw-uw*ru)/det
+// Where the lines p + s*d and o + t*e come closest, as (s, t).
+fn crossing(p: vec3, d: vec3, o: vec3, e: vec3) -> vec2
+  let r = p-o, dd = dot(d,d), de = dot(d,e), ee = dot(e,e), det = dd*ee-de*de
+  if det <= .08*dd*ee: return (-1,-1)
+  return (de*dot(e,r)-ee*dot(d,r), dd*dot(e,r)-de*dot(d,r))/det
+
+// How far to push along the unit vector n, for a separation of s now and of
+// `was` before.
+fn pushFor(s: float, was: float, gap: float) -> float
+  let side = -1 if was < 0 else 1
+  return side*max(0,gap-side*s)
+
+// Call this after the tree is built.
+fn settle() -> void
+  shove = fill(body.rest.len,vec3(0)); hits = fill(body.rest.len,0); last = body.rest.concat([]); free = 0; skipped = true
+  let source = tree.source
+  outlined = [isOutline(a,source[i-2 if i%3 == 2 else i+1]) for i, a in source]
+  outline = [(a,b) for a, b, l in edges if isOutline(a,b)]
+fn isOutline(a, b) -> float = 1 if (crease.kinds[crease.link(a,b)] or crease.FACET) <= crease.VALLEY else 0
+
+// Contacts of a folding sheet, once per step. A sheet that did pass through
+// itself is stuck that way as long as contacts hold it, so they let go for the
+// last part of the way back to flat, and until the sheet has settled.
+let free = 0, skipped = true
+fn keepApart(goal: float, gap: float, firm: float, h: float) -> void
+  free = LET_GO if goal < angle and angle < 1 else (0 if goal > angle else max(0,free-h))
+  if free > 0: skipped = true; return
+  if skipped: gpu for i in last.len: last[i] = body.q[i]
+  skipped = false
+  separate(gap,firm,FASTEST*h)
+LET_GO := 1.5           // seconds
+FASTEST := 1            // of a push, per second
+EVERY := 5              // substeps from one call to the next
+
+// `firm` is the share of an overlap that one call corrects.
+fn separate(gap: float, firm: float, reach: float) -> void
+  tree.enclose(body.q)
+  gpu for i in shove.len: shove[i] = vec3(0); hits[i] = 0
+  gpu for i in body.q.len
+    let p = body.q[i], low = min(p,last[i])-gap, high = max(p,last[i])+gap, node = 0
+    while node >= 0
+      let link = tree.low[node].w
+      if not overlaps(node,low,high): node = tree.high[node].w; continue
+      if link >= 0: node = link; continue
+      let packed = -link-1, first = floor(packed/8), count = packed%8
+      for k in 0..count
+        let row = 3*(first+k), a = tree.source[row], b = tree.source[row+1], c = tree.source[row+2]
+        if a == i or b == i or c == i: continue
+        let at = over(p,body.q[a],body.q[b],body.q[c]), wa = 1-at.x-at.y
+        if min(at) < 0 or wa < 0: continue
+        let n = normalize(cross(body.q[b]-body.q[a],body.q[c]-body.q[a])), s = dot(n,p-body.q[a])
+        if abs(s) > 4*gap: continue
+        let was = dot(normalize(cross(last[b]-last[a],last[c]-last[a])),last[i]-last[a])
+        let flat = distance(body.rest[i],wa*body.rest[a]+at.x*body.rest[b]+at.y*body.rest[c])
+        let push = pushFor(s,was,min(gap,CLOSE*flat))/(1+wa*wa+dot(at,at))
+        if push == 0: continue
+        shove[i] += push*n; shove[a] -= wa*push*n; shove[b] -= at.x*push*n; shove[c] -= at.y*push*n
+        hits[i] += 1; hits[a] += wa; hits[b] += at.x; hits[c] += at.y
+      node = tree.high[node].w
+  gpu for i, a, b in outline
+    let p = body.q[a], d = body.q[b]-p, low = min(min(p,p+d),min(last[a],last[b]))-gap, high = max(max(p,p+d),max(last[a],last[b]))+gap, node = 0
+    while node >= 0
+      let link = tree.low[node].w
+      if not overlaps(node,low,high): node = tree.high[node].w; continue
+      if link >= 0: node = link; continue
+      let packed = -link-1, first = floor(packed/8), count = packed%8
+      for m in 0..3*count
+        let row = 3*first+m
+        if outlined[row] == 0: continue
+        let x = tree.source[row], y = tree.source[row-2 if m%3 == 2 else row+1]
+        // Every pair is found from both of its edges. Take it once.
+        if x == a or x == b or y == a or y == b or min(x,y) < min(a,b): continue
+        let o = body.q[x], e = body.q[y]-o, at = crossing(p,d,o,e)
+        if min(at) < 0 or max(at) > 1: continue
+        let n = normalize(cross(d,e)), s = dot(n,p-o)
+        if abs(s) > 4*gap: continue
+        let was = dot(cross(last[b]-last[a],last[y]-last[x]),last[a]-last[x])
+        let flat = distance(mix(body.rest[a],body.rest[b],at.x),mix(body.rest[x],body.rest[y],at.y))
+        let push = pushFor(s,was,min(gap,CLOSE*flat))/((1-at.x)**2+at.x**2+(1-at.y)**2+at.y**2)
+        if push == 0: continue
+        shove[a] += (1-at.x)*push*n; shove[b] += at.x*push*n; shove[x] -= (1-at.y)*push*n; shove[y] -= at.y*push*n
+        hits[a] += 1-at.x; hits[b] += at.x; hits[x] += 1-at.y; hits[y] += at.y
+      node = tree.high[node].w
+  gpu for i in body.q.len
+    let by = firm*body.loose[i]*shove[i]/max(1,hits[i]), l = length(by)
+    if l > 0
+      let n = by/l, moved = min(l,reach), closing = max(0,-dot(body.q[i]-body.prev[i],n))
+      body.q[i] += moved*n; body.prev[i] += max(0,moved-closing)*n
+    last[i] = body.q[i]

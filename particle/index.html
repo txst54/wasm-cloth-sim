@@ -4,23 +4,26 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>psim — particle cloth</title>
-    <meta name="description" content="Particle-based cloth simulation rendered as a point cloud. A lightweight variant of the XPBD cloth solver focused on particle dynamics, sphere collisions, and resolution scaling. Runs on WebGPU + Rust/WASM." />
+    <title>psim — particle cloth simulation</title>
+    <meta name="description" content="Cloth of colliding particles that falls on a ball, simulated and path traced in the browser on WebGPU, written in wgpudl." />
 
     <meta property="og:type" content="website" />
-    <meta property="og:title" content="psim — particle cloth" />
-    <meta property="og:description" content="Particle-based cloth simulation rendered as a point cloud. A lightweight variant of the XPBD cloth solver focused on particle dynamics, sphere collisions, and resolution scaling. Runs on WebGPU + Rust/WASM." />
+    <meta property="og:title" content="psim — particle cloth simulation" />
+    <meta property="og:description" content="Cloth of colliding particles that falls on a ball, simulated and path traced in the browser on WebGPU, written in wgpudl." />
     <meta property="og:image" content="/sphere.png" />
 
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="psim — particle cloth" />
-    <meta name="twitter:description" content="Particle-based cloth simulation rendered as a point cloud. A lightweight variant of the XPBD cloth solver focused on particle dynamics, sphere collisions, and resolution scaling. Runs on WebGPU + Rust/WASM." />
+    <meta name="twitter:title" content="psim — particle cloth simulation" />
+    <meta name="twitter:description" content="Cloth of colliding particles that falls on a ball, simulated and path traced in the browser on WebGPU, written in wgpudl." />
     <meta name="twitter:image" content="/sphere.png" />
 
-    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="../ui.css" />
   </head>
   <body>
-    <canvas id="canvas" width="1920" height="1080"></canvas>
-    <script type="module" src="/src/particle_cloth.js"></script>
+    <gpu-app src="../particle.gpu"></gpu-app>
+    <script type="module">
+      import { start, button, press } from '../ui.js'
+      start('Particle cloth', sections => sections.get('Cloth').append(button('reset (r)', () => press('r'))))
+    </script>
   </body>
 </html>

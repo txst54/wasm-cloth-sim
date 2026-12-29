@@ -1,0 +1,38 @@
+// The parts that run on the CPU: sewing patterns and mechanisms.
+canvas(64,64)
+import garment from "sim/garment.gpu"
+import plan from "sim/automaton.gpu"
+let failed = 0
+fn check(name, good) -> void
+  print("{"ok" if good else "FAILED"} {name}")
+  if not good: failed += 1
+
+let square = [[0,0],[1,0],[1,1],[0,1]]
+fn panel(id, outline) = {id: id, boundary: outline}
+// Every edge belongs to one or two triangles, and the area is right.
+fn sewn(name, spec, area, stitches) -> void
+  let ok = garment.sew(spec), sum = 0, sides = {}, p = garment.points
+  for t in garment.triangles
+    let a = p[t.x], b = p[t.y], c = p[t.z], own = ((b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x))/2
+    if own <= 0: ok = false
+    sum += own
+    for i, u, v in [(t.x,t.y),(t.y,t.z),(t.z,t.x)]: sides[min(u,v)*1000003+max(u,v)] = (sides[min(u,v)*1000003+max(u,v)] or 0)+1
+  check("sew {name}", ok and abs(sum-area) < .0001 and garment.seams.len == stitches and max(sides.values()) <= 2)
+sewn("a square", {panels: [panel("a",square)], target_edge_length: .1}, 1, 0)
+sewn("an outline that bends inwards", {panels: [panel("l",[[0,0],[2,0],[2,1],[1,1],[1,2],[0,2]])], target_edge_length: .25}, 3, 0)
+sewn("a clockwise outline", {panels: [panel("a",[[0,1],[1,1],[1,0],[0,0]])], target_edge_length: .1}, 1, 0)
+sewn("two panels", {panels: [panel("a",square),panel("b",square)], seams: [{panel_a: 0, chain_a: [0,1], panel_b: 1, chain_b: [0,1], stitch_count: 4}], target_edge_length: .3}, 2, 4)
+sewn("against the outline", {panels: [panel("a",square),panel("b",square)], seams: [{panel_a: 0, chain_a: [0,3,2], panel_b: 1, chain_b: [1,2,3], stitch_count: 5}], target_edge_length: .3}, 2, 5)
+sewn("a tube", {panels: [panel("a",square)], seams: [{panel_a: 0, chain_a: [3,0], panel_b: 0, chain_b: [2,1], stitch_count: 5}], target_edge_length: .2}, 1, 5)
+sewn("the example", json("assets/garment.json"), 1.981, 24)
+check("refuse a seam with a gap", not garment.sew({panels: [panel("a",square)], seams: [{panel_a: 0, chain_a: [0,2], panel_b: 0, chain_b: [2,1]}]}))
+
+let teeth = " addendum=4 dedendum=5 tip_width=0.18 root_width=0.55 "
+let pair = "gear a teeth=12 module=4 at=0,0 input bore=3"+teeth+"\ngear b teeth=24 module=4 mesh=a angle=0"+teeth
+check("mesh two gears", plan.compile(pair) and plan.warnings.len == 0 and plan.pose(1).len == 0 and abs(plan.parts[1][3][2]+.5) < .000001 and abs(plan.parts[1][3][0]-72) < .000001)
+check("slide a rod", plan.compile("gear a teeth=12 module=4 at=0,0 input"+teeth+"\npin p on=a radius=10\nrod r from=p len=20 axis=0,0,1,0 head_len=8") and plan.pose(pi/2).len == 0 and abs(plan.parts[2][3][0]-sqrt(300)) < .0001)
+check("notice a clash", plan.compile(pair.replace("root_width=0.55","root_width=0.95").replace("tip_width=0.18","tip_width=0.9")) and plan.warnings.len == 1)
+check("ask for the input gear", not plan.compile(pair.replace("input","")) and plan.problem.starts("expected exactly one gear"))
+check("name the line of a mistake", not plan.compile("unit mm\ngear a teeth=x") and plan.problem.starts("line 2:"))
+check("compile the example", plan.compile(file("assets/starter.auto")) and plan.warnings.len == 0 and plan.svg().split("<path").len == 6)
+print("done {failed}")

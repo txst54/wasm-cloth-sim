@@ -1,0 +1,35 @@
+# automaton starter file: two meshed gears driving a rod with a head block,
+# plus a frame with auto-cut constraint slots for the moving dowels.
+# See automaton/README.md in the repository for the full DSL reference -- briefly:
+#   gear <id> teeth=N module=F addendum=F dedendum=F tip_width=F root_width=F
+#            (at=x,y | mesh=<id> angle=deg) [layer=N] [input] [bore=F]
+#   pin  <id> on=<gear_id> radius=F [angle=deg] [layer=N]
+#   rod  <id> from=<pin_id> len=F axis=x,y,dx,dy [layer=N] [width=F]
+#            [head_len=F] [head_width=F] [head_layer=N] [hole_at=F]
+#   group <name> members=<id>,<id>,...
+#   frame <id> rect=w,h at=x,y [layer=N] [slots=<pin_or_rod_id>,...]
+# Exactly one gear needs the `input` flag -- that's what the dial spins.
+# addendum/dedendum/tip_width/root_width have no defaults -- they control
+# tooth shape and interference too directly to guess for you. A starting
+# point that clears for most tooth-count combos: addendum=module,
+# dedendum=1.25*module, tip_width=0.18, root_width=0.55 -- then tune from
+# there if compile reports a tooth-interference warning.
+# `slots=` auto-cuts a channel shaped like that pin/rod's swept motion --
+# a ring for a pin (gears spin fully), a straight slot for a rod's head end.
+
+unit mm
+layer 0 "frame"
+layer 1 "gears"
+layer 2 "connectors"
+layer 3 "heads"
+
+gear crank teeth=12 module=4 addendum=4 dedendum=5 tip_width=0.18 root_width=0.55 at=0,0 layer=1 input bore=3
+gear idler teeth=24 module=4 addendum=4 dedendum=5 tip_width=0.18 root_width=0.55 mesh=crank angle=0 layer=1 bore=3
+
+pin wristpin on=crank radius=18 angle=0 layer=1
+
+rod pump from=wristpin len=45 axis=60,0,1,0 layer=2 width=10 head_len=20 head_layer=3
+
+group pump members=pump,pump_head
+
+frame base rect=170,130 at=25,0 layer=0 slots=wristpin,pump

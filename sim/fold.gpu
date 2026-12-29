@@ -1,0 +1,63 @@
+// Creases as XPBD hinge constraints. A hinge joins the triangles on the two
+// sides of an edge a b, with corners c and d, and pulls their angle to a goal.
+//
+// Joins the namespace of the page, like render/scene.gpu.
+//
+// What keeps large patterns stable while they fold flat:
+//   - atan2 jumps from +180 to -180 degrees when a crease closes. The angle is
+//     continued from the last step, so that a crease that is almost shut is
+//     never pulled all the way around.
+//   - The pull is limited: an angle error counts for at most one radian.
+//   - The lever of a hinge has a lower limit. Near the tip of a thin triangle
+//     it would go to zero and the force to infinity.
+//   - Facets bend and stretch a little. Most tessellations cannot fold with
+//     rigid facets; they have to pass through a strained state on the way.
+import body from "body.gpu"
+import crease from "crease.gpu"
+
+let hinges = [vec4(0)], turn = [0], span = [1], theta = [0], angle = 0
+let edges = [vec3(0)], lever = .005
+
+fn loadPattern(source, detail: float) -> void
+  crease.load(source,detail)
+  let points = [(p.x,0,-p.y) for p in crease.points]
+  hinges = crease.hinges()
+  let kinds = [crease.kinds[crease.link(h.x,h.y)] or crease.FACET for h in hinges]
+  turn = [-1 if k == crease.MOUNTAIN else (1 if k == crease.VALLEY else 0) for k in kinds]
+  span = [distance(points[h.x],points[h.y]) for h in hinges]
+  theta = fill(hinges.len,0); angle = 0
+  body.load(points,crease.triangles)
+  edges = body.topo.edges
+  // A tenth of a typical triangle height
+  lever = min(.005,.12*body.topo.meanLength)
+
+// Move the fold angle towards `goal` at `rate`, both in radians.
+fn foldTowards(goal: float, rate: float) -> void: angle += clamp(goal-angle,-rate,rate)
+
+LIMIT := 1
+fn bend(creased: float, facet: float, h: float) -> void
+  gpu for i, a, b, c, d in hinges
+    let e = body.q[b]-body.q[a], l = length(e), axis = e/max(l,.0000001)
+    let ac = body.q[c]-body.q[a], ad = body.q[d]-body.q[a], m = cross(ac,e), n = cross(e,ad), lm = length(m), ln = length(n)
+    if l > .000001 and lm > .000001*l and ln > .000001*l
+      let n1 = m/lm, n2 = n/ln
+      let t = atan2(dot(cross(n1,n2),axis),dot(n1,n2))
+      t += tau*round((theta[i]-t)/tau)
+      if abs(t) > pi+1: t -= tau*sign(t)
+      theta[i] = t
+      let error = clamp(t-turn[i]*angle,-LIMIT,LIMIT), h1 = max(lm/l,lever), h2 = max(ln/l,lever)
+      let c1 = dot(axis,ac)/l, c2 = dot(axis,ad)/l
+      let gc = n1/h1, gd = n2/h2, ga = -(1-c1)*gc-(1-c2)*gd, gb = -c1*gc-c2*gd
+      let soft = (facet if turn[i] == 0 else creased)/(span[i]*h*h)
+      let w = body.loose[c]*dot(gc,gc)+body.loose[d]*dot(gd,gd)+body.loose[a]*dot(ga,ga)+body.loose[b]*dot(gb,gb)
+      let pull = -error/(w+soft)
+      body.q[a] += pull*body.loose[a]*ga; body.q[b] += pull*body.loose[b]*gb
+      body.q[c] += pull*body.loose[c]*gc; body.q[d] += pull*body.loose[d]*gd
+
+// How far the creases are from their goal, in total and for the worst one.
+let report = [0,0]
+fn measure(done) -> void
+  let n = max(1,sum(turn.map(t -> abs(t))))
+  gpu for i in report.len: report[i] = 0
+  gpu for i in theta.len: report[0] += abs(theta[i]-turn[i]*angle)*abs(turn[i])/n
+  read(report,done)

@@ -1,0 +1,19 @@
+// A model that stands still, prepared by tools/bake.py: triangles to look at
+// and a grid of distances to collide with. Joins the namespace of the page,
+// which has sim/body.gpu as `body`.
+let solidMesh = [], solidNormals = [], solidLow = vec3(0), solidHigh = vec3(0)
+
+fn loadSolid(data) -> void
+  let n = data.positions.len/3
+  let p = [vec3(data.positions[3*i],data.positions[3*i+1],data.positions[3*i+2])/10000 for i in n]
+  let normals = fill(n,vec3(0)), index = data.index
+  for t in index.len/3
+    let a = index[3*t], b = index[3*t+1], c = index[3*t+2], area = cross(p[b]-p[a],p[c]-p[a])
+    normals[a] += area; normals[b] += area; normals[c] += area
+  normals = [normalize(m) for m in normals]
+  solidMesh = [p[i] for i in index]; solidNormals = [normals[i] for i in index]
+  solidLow = p[0]; solidHigh = p[0]
+  for x in p: solidLow = min(solidLow,x); solidHigh = max(solidHigh,x)
+  body.field = [d/2000 for d in data.field]
+  body.fieldLow = vec3(data.low[0],data.low[1],data.low[2]); body.fieldCell = data.cell
+  body.fieldSize = vec3(data.size[0],data.size[1],data.size[2])

@@ -1,0 +1,16 @@
+// Cloth that falls on the model of a head.
+canvas(title: "psim — cloth on head")
+import body from "sim/body.gpu"
+import "sim/page.gpu"
+import "sim/drape.gpu"
+
+pin = false
+loadSolid(json("assets/head.json")); stillTint = (.74,.60,.47)
+body.floorAt = solidLow.y-.05; world.groundHeight = body.floorAt
+fn placeCloth() -> void: weave((0,solidHigh.y+.5,0),1.8)
+view.frameAt((0,0,0), 4.2, .45, .16); view.lowest = body.floorAt+.1
+placeCloth()
+on frame
+  view.walk()
+  for k in body.due(): simulate()
+  show()

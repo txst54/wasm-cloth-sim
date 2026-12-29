@@ -1,0 +1,44 @@
+// Draws a mechanism that is described by a text, and turns its input gear.
+canvas(title: "psim — automaton planner")
+import plan from "sim/automaton.gpu"
+import shapes from "render/shapes.gpu"
+
+param command = 0
+let input = 0, speed = 0, hidden = [], ready = false, inset = 0    // inset: pixels under the editor
+let colors = [(.50,.70,1),(1,.70,.50),(.62,1,.50),(1,.50,.84),(.50,1,.91),(1,.91,.50)]
+
+on change "command": obey(json("command"+".json"))
+fn obey(c) -> void
+  if c.op == "compile"
+    // After a mistake, the last mechanism that worked stays.
+    let before = [plan.parts,plan.gears,plan.pins,plan.rods,plan.frames,plan.layers,plan.warnings]
+    if plan.compile(c.text): ready = true
+    else
+      plan.parts = before[0]; plan.gears = before[1]; plan.pins = before[2]; plan.rods = before[3]; plan.frames = before[4]; plan.layers = before[5]; plan.warnings = before[6]
+      print("@problem {plan.problem}")
+    for l in plan.parts.map(p -> p[1]).unique().sort(x -> x): print("@layer{l} {l}: {plan.layerName(l)}")
+  else if c.op == "turn": input = c.angle
+  else if c.op == "speed": speed = c.speed
+  else if c.op == "hide": hidden = c.layers
+  else if c.op == "inset": inset = c.left
+  else if c.op == "svg": print(plan.svg())
+  if c.op != "svg": report()
+fn report() -> void
+  let trouble = plan.pose(input)
+  print("@angle {input}")
+  for i, w in plan.warnings.concat(trouble): print("@warning{i} {w}")
+
+fn paper() -> vec3 = (.079,.086,.102)
+on frame
+  draw screen with paper, depth: false
+  input += speed*min(dt,.1)
+  if ready: plan.pose(input)
+  shapes.clear()
+  let corners = []
+  for p in plan.parts: corners.extend(plan.moved(p[2][0],p[3][0],p[3][1],p[3][2]))
+  if corners.len
+    let low = min(corners), high = max(corners), size = max(high-low,vec2(1))
+    shapes.zoom = min(max(50,width-inset)/size.x,height/size.y)*.82
+    shapes.offset = (width+inset,height)/2-(low+high)/2*shapes.zoom
+  for p in plan.parts: if not (p[1] in hidden): shapes.add(p[2],vec3(p[3][0],p[3][1],p[3][2]),(colors[p[1]%6],.2),1.5)
+  shapes.show()

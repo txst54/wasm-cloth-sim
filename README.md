@@ -1,21 +1,71 @@
 # Cloth & Paper Simulation
 
-A Position-Based Dynamics (PBD) cloth and paper simulation implemented in Rust. Supports both WebAssembly (browser with WebGPU rendering) and native headless execution for debugging/benchmarking. You can play around with the simulation on my website at https://cloth.clintwang.com. 
+Cloth, origami and garments simulated with XPBD on the GPU, in the browser. The
+simulations and the renderers are written in [wgpudl](https://github.com/txst54/wgpudl).
+You can play around with them on my website at https://cloth.clintwang.com.
 
 ![image](assets/thumbnail.webp)
 
-## Building
+## Running
 
-### WASM (Browser)
-
-Compile the WASM package and run the development server:
+A browser with WebGPU is needed. Nothing has to be compiled.
 
 ```bash
-cd rust && wasm-pack build --target web
-cd .. && npm install && npm run dev
+git clone --recurse-submodules https://github.com/txst54/wasm-cloth-sim
+cd wasm-cloth-sim
+npm run dev        # serve the pages
+npm run build      # collect the site in dist/
+npm install && npx playwright install chromium && npm test
 ```
 
-### Native (Headless)
+In a clone without the submodules, run `git submodule update --init` first.
+`npm test` folds every crease pattern to 180°, with and without collision, and opens every page with both
+renderers. It draws on the CPU, so it takes several minutes.
+
+## Pages
+
+| Path | Simulation |
+|------|------------|
+| `/` | A sheet of cloth |
+| `/paper` | Origami from a crease pattern (`.cp`) |
+| `/paper_wireframe` | The same with creases and measurements |
+| `/particle`, `/particle_paper` | Cloth and paper with thickness |
+| `/head` | Cloth on a head |
+| `/garment_designer`, `/body_fit` | Draw a garment, then sew it onto a figure |
+| `/automaton` | Mechanisms from text, see [automaton/README.md](automaton/README.md) |
+
+**Renderer** switches between rasterized sunlight and ReSTIR GI, which path
+traces the sun, the sky and the light that surfaces pass on to each other.
+ReSTIR GI is slower; lower its resolution if it does not keep up.
+
+## Code
+
+```
+*.gpu        one script per page
+sim/         solvers: body (XPBD particles), crease, fold and contact (origami), garment, automaton
+render/      white box, sky and sun, BVH, rasterizer, ReSTIR GI
+ui.js        the panel next to the canvas
+tools/       server, build, tests, baking of the models
+tests/       scripts that check the solvers
+rust/        the earlier Rust version, still used for the native command line
+```
+
+### Folding
+
+Each crease is an XPBD hinge on its dihedral angle. Three things keep large
+patterns stable up to 180°:
+
+- The angle is followed across ±180°. Taken alone, it jumps from 180° to -180°
+  when a facet passes its neighbour, and the hinge then pushes the wrong way.
+- The target moves at a limited speed, and one correction covers at most 1 rad.
+- Corrections stay bounded for thin triangles, whose gradients grow without limit.
+
+Self-collision keeps facets and creases of the sheet a thin gap apart. It gives
+way where it would fight the creases: the gap closes near a crease, a contact can
+stop a layer but not throw it, and contacts let go when the sheet opens again.
+**Collision firmness** shifts the balance between clean layers and closed creases.
+
+## Native (Headless)
 
 Build the native CLI for headless simulation:
 
@@ -63,7 +113,7 @@ Run paper simulation with a crease pattern:
 
 ## Settings File
 
-The settings JSON file contains all simulation parameters exposed to JavaScript in the browser version. Generate a default file with `dump-settings`:
+The settings JSON file contains all simulation parameters of the native version. Generate a default file with `dump-settings`:
 
 ```json
 {
@@ -110,36 +160,6 @@ The settings JSON file contains all simulation parameters exposed to JavaScript 
 | `self_collision_recompute_iters` | u16 | 1 | BVH recompute frequency |
 | `use_distance_constraints` | bool | false | Use fast distance constraints vs shape matching |
 | `damping` | f64 | 0.0 | Velocity damping (0.0 = none, 0.05 = 5% per step) |
-
-## Architecture
-
-```
-rust/src/
-├── lib.rs              # Core library exports
-├── params.rs           # SimParams struct
-├── platform.rs         # Platform abstraction traits
-├── platform_context.rs # Thread-local platform services
-├── sim/                # Core simulation (platform-independent)
-│   ├── cloth_sim.rs
-│   ├── paper_sim.rs
-│   ├── rigid_sim.rs
-│   └── shared.rs
-├── arch/
-│   ├── mod.rs          # cfg-guarded module selection
-│   ├── wasm/           # WebAssembly + WebGPU rendering
-│   │   ├── harness.rs  # wasm_bindgen entry points
-│   │   ├── gpu.rs
-│   │   ├── cloth.rs
-│   │   └── ...
-│   └── native/         # Native headless execution
-│       ├── harness.rs  # CLI harness
-│       └── platform.rs
-└── bin/
-    └── native.rs       # Native binary entry point
-```
-
-The architecture isolates platform-specific code in `arch/`. All `#[cfg]` attributes are contained in `arch/mod.rs` - core simulation code has no conditional compilation.
-
 
 ### Extra Credit (CES)
 I Jeffery Xu, on my honor, have completed the CES evaluation for this class

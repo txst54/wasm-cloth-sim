@@ -1,0 +1,288 @@
+// Plans flat mechanisms: gears that drive rods. A text describes the parts, one
+// on each line. compile() works out how they move and what they look like,
+// pose() where they are, and svg() writes the outlines for a laser cutter. The
+// format is described in automaton/README.md.
+//
+// Parts are lists [id, layer, loops, place]. The first loop is the outline and
+// the others are holes, all around the origin. place = [x, y, turn].
+RAD := pi/180
+let problem = "", warnings = [], parts = [], layers = []
+let gears = [], pins = [], rods = [], frames = []
+
+fn fail(text) -> bool
+  if problem == "": problem = text
+  return false
+
+// ── Reading ──
+let row = 0, who = "", fields = {}, flags = []
+fn uncomment(line)
+  // A # inside quotes does not start a comment.
+  let kept = ""
+  for i, piece in line.split("#")
+    if i > 0 and kept.split("\"").len%2 == 1: return kept
+    kept = piece if i == 0 else kept+"#"+piece
+  return kept
+fn readFields(words) -> void
+  fields = {}; flags = []
+  for w in words
+    let sides = w.split("=")
+    if sides.len > 1: fields[sides[0]] = sides[1..sides.len].join("=")
+    else: flags.push(w)
+fn required(key)
+  if fields[key] == nil: fail("line {row}: {who} missing required `{key}=`"); return 0
+  return optional(key,0)
+fn optional(key, other)
+  if fields[key] == nil: return other
+  let x = num(fields[key])
+  if x == nil: fail("line {row}: {who} has invalid `{key}={fields[key]}`"); return 0
+  return x
+fn whole(key, other)
+  let x = optional(key,other)
+  if x != nil and x != round(x): fail("line {row}: {who} has invalid `{key}={fields[key]}`"); return 0
+  return x
+fn numbers(key, form, count)
+  if fields[key] == nil: fail("line {row}: {who} missing required `{key}={form}`"); return fill(count,0)
+  let all = fields[key].split(",").map(x -> num(x.trim()))
+  if all.len != count or all.filter(x -> x == nil).len > 0: fail("line {row}: {who} expected `{form}`, got `{fields[key]}`"); return fill(count,0)
+  return all
+fn names(key) = (fields[key] or "").split(",").map(x -> x.trim()).filter(x -> x != "")
+fn known(list, id)
+  for x in list: if x.id == id: return x
+  return nil
+
+fn parse(text) -> bool
+  problem = ""; layers = []; gears = []; pins = []; rods = []; frames = []; row = 0
+  let used = {}
+  for source in text.lines()
+    row += 1
+    let line = uncomment(source).trim(), words = line.words()
+    if words.len == 0: continue
+    let kind = words[0], id = words[1]
+    if kind == "layer"
+      if id == nil or num(id) == nil: return fail("line {row}: `layer` needs an index and a quoted name")
+      layers.push([num(id), words[2..words.len].join(" ").replace("\"","")])
+      continue
+    if kind == "unit"
+      if not (id in ["mm","cm","in"]): return fail("line {row}: unknown unit `{id or ""}` (expected mm, cm, or in)")
+      continue
+    if not (kind in ["gear","pin","rod","group","frame"]): return fail("line {row}: unknown declaration `{kind}` (expected gear, pin, rod, frame, group, layer, or unit)")
+    if id == nil: return fail("line {row}: `{kind}` needs a name")
+    readFields(words[2..words.len]); who = "{kind} `{id}`"
+    if kind == "pin" and known(pins,id) != nil: return fail("line {row}: duplicate pin id `{id}`")
+    if kind in ["gear","rod","frame"]
+      if used[id]: return fail("line {row}: duplicate part id `{id}`")
+      used[id] = true
+    if kind == "gear"
+      let teeth = required("teeth"), size = required("module")
+      if problem == "" and (teeth < 3 or teeth != round(teeth)): return fail("line {row}: {who} needs `teeth` >= 3")
+      let gear = {id: id, teeth: teeth, module: size, layer: whole("layer",0), bore: optional("bore",0), input: "input" in flags, phase: optional("phase",nil),
+        addendum: required("addendum"), dedendum: required("dedendum"), tip: required("tip_width"), root: required("root_width"), center: [0,0]}
+      if problem != "": return false
+      if gear.root < gear.tip: return fail("line {row}: {who} needs `root_width` ({gear.root}) >= `tip_width` ({gear.tip})")
+      if fields["at"] != nil: gear.center = numbers("at","x,y",2)
+      else if fields["mesh"] != nil
+        let other = known(gears,fields["mesh"]), a = required("angle")*RAD
+        if other == nil: return fail("line {row}: {who} meshes with unknown/not-yet-defined gear `{fields["mesh"]}` (it must appear earlier in the file)")
+        let away = (teeth*size+other.teeth*other.module)/2
+        gear.center = [other.center[0]+away*cos(a),other.center[1]+away*sin(a)]
+      else: return fail("line {row}: {who} needs either `at=x,y` or `mesh=<id> angle=deg`")
+      gears.push(gear)
+    else if kind == "pin"
+      if fields["on"] == nil: return fail("line {row}: {who} missing required `on=`")
+      if known(gears,fields["on"]) == nil: return fail("line {row}: {who} references unknown gear `{fields["on"]}`")
+      pins.push({id: id, gear: fields["on"], radius: required("radius"), angle: optional("angle",0)*RAD})
+    else if kind == "rod"
+      if fields["from"] == nil: return fail("line {row}: {who} missing required `from=`")
+      if known(pins,fields["from"]) == nil: return fail("line {row}: {who} references unknown pin `{fields["from"]}`")
+      let axis = numbers("axis","x,y,dx,dy",4), size = sqrt(axis[2]**2+axis[3]**2), wide = optional("width",6), level = whole("layer",0)
+      if problem == "" and size < .000000001: return fail("rod `{id}` has a zero-length axis direction")
+      let head = optional("head_len",nil)
+      rods.push({id: id, from: fields["from"], len: required("len"), at: [axis[0],axis[1]], along: [axis[2]/max(size,.000001),axis[3]/max(size,.000001)], layer: level, width: wide,
+        head: head, headWidth: optional("head_width",wide), headLayer: whole("head_layer",level), hole: optional("hole_at",(head or 0)/2)})
+      if head != nil
+        if used[id+"_head"]: return fail("line {row}: duplicate part id `{id}_head` (from rod `{id}`'s head)")
+        used[id+"_head"] = true
+    else if kind == "group"
+      let members = names("members")
+      if members.len == 0: return fail("line {row}: {who} needs at least one member in `members=`")
+      for m in members: if not used[m]: return fail("line {row}: {who} references unknown part `{m}` (it must be declared earlier in the file)")
+    else
+      let size = numbers("rect","w,h",2), center = numbers("at","x,y",2), slots = names("slots")
+      for s in slots
+        let gear = known(gears,s)
+        if known(pins,s) != nil or known(rods,s) != nil: continue
+        if gear == nil: return fail("line {row}: {who} references unknown pin, rod, or gear `{s}` in `slots=`")
+        if gear.bore <= 0: return fail("line {row}: {who} slot `{s}` needs gear `{s}` to have `bore=` set (its axle hole size)")
+      frames.push({id: id, size: size, center: center, layer: whole("layer",0), slots: slots})
+    if problem != "": return false
+  return problem == ""
+
+// ── Outlines ──
+fn circle(x, y, r, n) = [(x+r*cos(tau*i/n),y+r*sin(tau*i/n)) for i in n]
+fn plate(w, h) = [(-w/2,-h/2),(w/2,-h/2),(w/2,h/2),(-w/2,h/2)]
+fn toothed(g, inner, outer)
+  // Straight-sided teeth. Tip and root are shares of the angle of one tooth.
+  let step = tau/g.teeth, tip = step*clamp(g.tip,.02,.98)/2, root = step*clamp(g.root,.02,.98)/2, out = []
+  for i in g.teeth
+    let c = g.start+i*step
+    out.push((inner*cos(c-root),inner*sin(c-root)))
+    out.push((outer*cos(c-tip),outer*sin(c-tip))); out.push((outer*cos(c+tip),outer*sin(c+tip)))
+    out.push((inner*cos(c+root),inner*sin(c+root)))
+  return out
+fn moved(points, x, y, turn)
+  let c = cos(turn), s = sin(turn)
+  return [(x+p.x*c-p.y*s,y+p.x*s+p.y*c) for p in points]
+
+// ── Motion ──
+fn gearOf(pin) = known(gears,pin.gear)
+fn pinAt(pin, input)
+  let g = gearOf(pin), a = g.ratio*input+pin.angle
+  return [g.center[0]+pin.radius*cos(a),g.center[1]+pin.radius*sin(a)]
+// How far along its axis the end of a rod is when its pin is at p, and
+// whether the rod is long enough to get there.
+fn slide(rod, p)
+  let x = p[0]-rod.at[0], y = p[1]-rod.at[1], along = x*rod.along[0]+y*rod.along[1], left = rod.len**2-max(0,x*x+y*y-along*along)
+  return [along+sqrt(max(0,left)),left >= 0]
+
+fn number(x, digits) = "{round(x*10**digits)/10**digits}"
+fn compile(text) -> bool
+  if not parse(text): return false
+  parts = []; warnings = []
+  let inputs = gears.filter(g -> g.input).len
+  if inputs != 1: return fail("expected exactly one gear marked `input`, found {inputs}")
+  let n = gears.len, touching = [], pitch = gears.map(g -> g.teeth*g.module/2)
+  for i in n
+    let g = gears[i]
+    gears[i] = {id: g.id, teeth: g.teeth, module: g.module, layer: g.layer, bore: g.bore, input: g.input, phase: g.phase, tip: g.tip, root: g.root, center: g.center,
+      inner: max(pitch[i]-g.dedendum,pitch[i]/2), outer: pitch[i]+g.addendum, ratio: 0, start: 0, linked: false}
+  // Gears whose pitch circles touch drive each other.
+  for i in n for j in (i+1)..n
+    let a = gears[i], b = gears[j], d = sqrt((a.center[0]-b.center[0])**2+(a.center[1]-b.center[1])**2), sum = pitch[i]+pitch[j], room = sum*.03+.1
+    if abs(d-sum) <= room
+      touching.push([i,j])
+      if abs(a.module-b.module) > .000001: warnings.push("gear `{a.id}` and gear `{b.id}` are tangent but have different modules ({a.module} vs {b.module}) -- their teeth are different sizes and won't actually mesh")
+    else if d < sum-room: warnings.push("gear `{a.id}` and gear `{b.id}` overlap by {number(sum-d,2)}mm (their pitch circles interfere) -- they will collide, not mesh")
+  // From the input on, every gear gets its speed from the first neighbour that
+  // is known, and its teeth are turned so that they fall into the gaps.
+  let open = []
+  for i in n: if gears[i].input: gears[i].ratio = 1; gears[i].start = (gears[i].phase or 0)*RAD; gears[i].linked = true; open.push(i)
+  while open.len
+    let u = open[0], a = gears[u]
+    open = open[1..open.len]
+    for pair in touching
+      if not (u in pair): continue
+      let v = pair[1] if pair[0] == u else pair[0], b = gears[v]
+      if b.linked: continue
+      let angle = atan2(b.center[1]-a.center[1],b.center[0]-a.center[0]), past = (angle-a.start)/(tau/a.teeth)
+      gears[v].linked = true; gears[v].ratio = -a.ratio*a.teeth/b.teeth
+      gears[v].start = b.phase*RAD if b.phase != nil else angle+pi-tau/b.teeth*fract(past+.5)
+      open.push(v)
+  for g in gears: if not g.linked: warnings.push("gear `{g.id}` isn't mechanically linked to the input gear by tooth tangency; it will stay fixed")
+  let outlines = [toothed(g,g.inner,g.outer) for g in gears]
+  for pair in touching
+    let a = gears[pair[0]], b = gears[pair[1]]
+    if not a.linked or not b.linked: continue
+    let implied = -a.ratio*a.teeth/b.teeth
+    if abs(implied-b.ratio) > .000001
+      warnings.push("gear `{a.id}` and gear `{b.id}` mesh, but the train's rotation ratio disagrees between them (via `{a.id}` it should be {number(implied,4)}x, but the train assigns `{b.id}` {number(b.ratio,4)}x) -- this mechanism is over-constrained and would bind rather than spin freely")
+      continue
+    let hit = clash(a,b,outlines[pair[0]],outlines[pair[1]])
+    if hit != nil: warnings.push("gear `{a.id}` and gear `{b.id}` mesh, but their simplified teeth physically collide during rotation (first seen near input angle {number(hit/RAD,0)}deg) -- try reducing `addendum`/`tip_width` or narrowing `root_width` on one gear, or increasing `module`")
+  buildParts(outlines)
+  return problem == ""
+
+// The input angle at which a tooth of one gear enters the other one, or nil.
+// Only the corners near the other gear can do that.
+fn clash(a, b, first, second)
+  let period = tau/a.teeth/max(.000000001,abs(a.ratio))
+  for s in 72
+    let t = period*s/72, p = moved(first,a.center[0],a.center[1],a.ratio*t), q = moved(second,b.center[0],b.center[1],b.ratio*t)
+    if pokes(p,q,b) or pokes(q,p,a): return t
+  return nil
+fn pokes(corners, other, g) -> bool
+  let center = vec2(g.center[0],g.center[1])
+  for p in corners
+    if distance(p,center) >= g.outer: continue
+    let odd = false
+    for i, c in other
+      let d = other[i-1]
+      if (c.y > p.y) != (d.y > p.y) and p.x < (d.x-c.x)*(p.y-c.y)/(d.y-c.y)+c.x: odd = not odd
+    if odd: return true
+  return false
+
+fn pinHole(pin) = clamp(gearOf(pin).module/2,.6,1.5)
+fn endHole(rod) = clamp(rod.width/4,.6,2.5)
+let reach = {}    // per rod: how far its end moves, [least, most]
+fn buildParts(outlines) -> void
+  for i, g in gears
+    let loops = [outlines[i]]
+    if g.bore > 0: loops.push(circle(0,0,g.bore/2,28))
+    for p in pins: if p.gear == g.id: loops.push(circle(p.radius*cos(p.angle),p.radius*sin(p.angle),pinHole(p),16))
+    parts.push([g.id,g.layer,loops,[g.center[0],g.center[1],0]])
+  reach = {}
+  for r in rods
+    let pin = known(pins,r.from), a = pinHole(pin), b = endHole(r), more = max(r.width*.6,max(a,b)+1)
+    parts.push([r.id,r.layer,[plate(r.len+2*more,r.width),circle(-r.len/2,0,a,16),circle(r.len/2,0,b,16)],[0,0,0]])
+    if r.head != nil
+      let near = -r.hole, far = r.head-r.hole, w = r.headWidth/2
+      parts.push([r.id+"_head",r.headLayer,[[(near,-w),(far,-w),(far,w),(near,w)],circle(0,0,b,16)],[0,0,0]])
+    let turn = tau/max(.000000001,abs(gearOf(pin).ratio)), all = [slide(r,pinAt(pin,turn*i/360))[0] for i in 360]
+    reach[r.id] = [min(all),max(all)]
+  for f in frames
+    let loops = [plate(f.size[0],f.size[1])], half = vec2(f.size[0],f.size[1])/2
+    for s in f.slots
+      let cut = slot(f,s), low = min(cut[0]), high = max(cut[0])
+      if min(low+half) < 0 or max(high-half) > 0: warnings.push("frame `{f.id}`'s slot for `{s}` extends outside the frame's own boundary -- widen `rect=` or reposition the slot")
+      loops.extend(cut)
+    parts.push([f.id,f.layer,loops,[f.center[0],f.center[1],0]])
+// The channel that a pin, the end of a rod or an axle needs in a plate.
+fn slot(f, id)
+  let pin = known(pins,id), rod = known(rods,id)
+  if pin != nil
+    let g = gearOf(pin), x = g.center[0]-f.center[0], y = g.center[1]-f.center[1], r = pinHole(pin)
+    return [circle(x,y,pin.radius+r,48),circle(x,y,max(0,pin.radius-r),48)]
+  if rod != nil
+    let ends = reach[id], r = endHole(rod), middle = (ends[0]+ends[1])/2
+    return [moved(plate(ends[1]-ends[0]+2*r,2*r),rod.at[0]+middle*rod.along[0]-f.center[0],rod.at[1]+middle*rod.along[1]-f.center[1],atan2(rod.along[1],rod.along[0]))]
+  let g = known(gears,id)
+  return [circle(g.center[0]-f.center[0],g.center[1]-f.center[1],g.bore/2,28)]
+
+// Put every part where it is when the input gear has turned by `input`.
+// Returns the warnings for this position.
+fn pose(input)
+  let at = {}, trouble = []
+  for g in gears: at[g.id] = [g.center[0],g.center[1],g.ratio*input]
+  for r in rods
+    let p = pinAt(known(pins,r.from),input), s = slide(r,p), x = r.at[0]+s[0]*r.along[0], y = r.at[1]+s[0]*r.along[1]
+    if not s[1]: trouble.push("rod `{r.id}`: can't reach its axis at this angle")
+    at[r.id] = [(p[0]+x)/2,(p[1]+y)/2,atan2(y-p[1],x-p[0])]
+    at[r.id+"_head"] = [x,y,atan2(r.along[1],r.along[0])]
+  parts = [[p[0],p[1],p[2],at[p[0]] or p[3]] for p in parts]
+  return trouble
+
+// ── Laser cutting ──
+fn escaped(s) = s.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace("\"","&quot;")
+fn layerName(index)
+  for l in layers: if l[0] == index: return l[1]
+  return "layer {index}"
+// The parts next to each other on a sheet, one group for each layer. They are
+// not in their places: there, neighbours touch and their cuts would cross.
+fn svg()
+  let q = "\"", rows = [], wide = 0, y = 6
+  for index in parts.map(p -> p[1]).unique().sort(x -> x)
+    rows.push("  <g data-layer={q}{index}{q} data-name={q}{escaped(layerName(index))}{q}>")
+    let x = 6, tall = 0
+    for part in parts
+      if part[1] != index: continue
+      let all = part[2].flat(), low = min(all), size = max(all)-low
+      if x > 6 and x+size.x > 500: x = 6; y += tall+6; tall = 0
+      let path = []
+      for loop in part[2]
+        for i, p in loop: path.push("{"M" if i == 0 else "L"} {number(p.x-low.x+x,3)} {number(p.y-low.y+y,3)}")
+        path.push("Z")
+      rows.push("    <path id={q}{escaped(part[0])}{q} d={q}{path.join(" ")}{q} fill={q}none{q} stroke={q}black{q} stroke-width={q}0.1{q} fill-rule={q}evenodd{q}/>")
+      x += size.x+6; tall = max(tall,size.y); wide = max(wide,x)
+    y += tall+20
+    rows.push("  </g>")
+  let w = max(10,wide), h = max(10,y)
+  return "<svg xmlns={q}http://www.w3.org/2000/svg{q} viewBox={q}0 0 {w} {h}{q} width={q}{w}mm{q} height={q}{h}mm{q}>\n"+rows.join("\n")+"\n</svg>\n"

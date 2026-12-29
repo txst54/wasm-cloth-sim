@@ -1,0 +1,34 @@
+// Picks the view and keeps track of what the path tracer may remember.
+import "scene.gpu"
+import "raster.gpu"
+import "restir.gpu"
+
+let image = nil, tracing = false, activity = [0], speed = 1, sampleCount = 0
+fn felt(sum) -> void: speed = sum[0]
+
+// Add up how far the vertices moved, to tell when the picture has settled.
+fn watch(position, last) -> void
+  gpu for i in activity.len: activity[i] = 0
+  gpu for i in position.len: activity[0] += min(.01,distance(position[i],last[i]))
+  read(activity,felt)
+
+// traced: path tracing instead of rasterization, at `sharpness` times the
+// size of the canvas. `turning`: something else than the sheet moves.
+fn render(traced: bool, sharpness: float, turning = false) -> void
+  let count = max(1,tree.corner.len)
+  still = 0 if view.changed or turning or speed > .00002*count else still+1
+  if traced
+    let w = max(16,round(width*sharpness)), h = max(16,round(height*sharpness))
+    if image == nil or image.width != w or image.height != h
+      image = target(w,h,depth: false); traceSize = (w,h); forget = true
+    if not tracing: forget = true
+    draw screen with picture to image
+    draw screen with enlarge
+    forget = false
+    sampleCount = still
+  else: rasterize()
+  tracing = traced
+  oldView = view.cam.viewproj
+  blockBefore = block; blockTurnBefore = blockTurn
+  view.changed = false
+fn enlarge(uv: vec2) -> vec3 = sample(image,uv).rgb

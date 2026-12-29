@@ -1,0 +1,32 @@
+// Fold every pattern all the way and check that it gets there in one piece.
+// The solver works like on the paper page, but as fast as it can.
+canvas(64,64)
+import "sim/fold.gpu"
+let files = [["line",file("assets/line.cp"),1],["lines",file("assets/lines.cp"),1],["miura_ori",file("assets/miura_ori.cp"),1],["miura_ori",file("assets/miura_ori.cp"),24],
+  ["waterbomb",file("assets/waterbomb.cp"),1],["waterbomb_tess",file("assets/waterbomb_tess.cp"),1],["hex_torso",file("assets/hex_torso.cp"),1]]
+let which = -1, count = 0, held = [[0],[0]], failed = 0, waiting = false
+param pick = -1
+on change "pick": which = pick-1; next()
+fn next() -> void
+  which += 1; count = 0
+  if which < files.len: loadPattern(files[which][1],files[which][2])
+next()
+let steps = 0
+on frame
+  if which < files.len and not waiting
+    let h = 1/60/25
+    for s in 50
+      foldTowards(pi,pi/1500)
+      body.advance(h,0,exp(-2*h)); bend(.01,.01,h); body.stretch(edges,pow(10,-4.7),h); body.finish(h)
+    count += 1
+    if count == 75: waiting = true; read(theta,t -> hold(0,t)); read(body.v,t -> hold(1,t)); read(body.q,judge)
+fn hold(i, x) -> void: held[i] = x
+fn judge(q) -> void
+  let creases = 0, open = 0, strain = 0
+  for i, t in held[0]: if turn[i] != 0: creases += 1; if abs(t-turn[i]*angle) > .5: open += 1
+  for i, a, b, l in edges: strain += abs(distance(q[a],q[b])/l-1)/edges.len
+  let fastest = max(held[1].map(v -> length(v))), good = open <= .02*creases and strain < .02 and fastest < 5
+  if not good: failed += 1
+  print("{"ok" if good else "FAILED"} fold {files[which][0]} at {files[which][2]}: {open} of {creases} creases off, strain {strain:.4}, speed {fastest:.2}, {q.len} vertices")
+  waiting = false; next()
+  if which == files.len: print("done {failed}")

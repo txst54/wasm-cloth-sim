@@ -1,0 +1,15 @@
+// Smooth random patterns in two dimensions, from 0 to 1.
+fn hash(p: vec2) -> float
+  let a = fract((p.x,p.y,p.x)*.1031)
+  a += dot(a,a.yzx+33.33)
+  return fract((a.x+a.y)*a.z)
+fn smoothed(p: vec2) -> float
+  let cell = floor(p), f = p-cell, s = f*f*(3-2*f)
+  let low = mix(hash(cell),hash(cell+(1,0)),s.x), high = mix(hash(cell+(0,1)),hash(cell+(1,1)),s.x)
+  return mix(low,high,s.y)
+fn fbm(p: vec2) -> float
+  let sum = 0.0, size = .5, at = p
+  for i in 4
+    sum += size*smoothed(at)
+    at = 2.03*(.8*at.x-.6*at.y, .6*at.x+.8*at.y)+17.1; size *= .5
+  return sum/.9375
