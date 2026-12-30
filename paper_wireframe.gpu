@@ -13,7 +13,7 @@ let steps = 0, wait = 0, off = 0, seen = [0]
 
 on frame
   view.walk()
-  for k in body.due(): simulate(); steps += 1
+  for k in body.due(): simulate(fold_angle*pi/180,fold_speed*pi/180/60); steps += 1
   read(body.q,view.received)
   drawCreases()
   if time > 1 and fold_angle == 0: fold_angle = 90

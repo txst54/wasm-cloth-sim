@@ -70,3 +70,12 @@ body.dark { background: #000; }
   #controls { width: 210px; max-height: 45vh; }
   #nav { padding: 8px; }
 }
+
+/* Recording a video */
+#guide { position: fixed; top: 0; bottom: 0; left: 50%; transform: translateX(-50%); z-index: 3; pointer-events: none; outline: 2px solid #f5a742; outline-offset: -2px; box-shadow: 0 0 0 100vw #0006; }
+#recording { top: auto; bottom: 24px; left: 50%; transform: translateX(-50%); width: 320px; z-index: 20; }
+#recording progress { width: 100%; margin: 8px 0; accent-color: #f5a742; }
+#guide[hidden], #recording[hidden] { display: none; }
+body.recording #controls, body.recording #nav { display: none; }
+.panel video { width: 100%; margin: 4px 0; border-radius: 6px; }
+.panel button:disabled { opacity: .5; cursor: default; }

@@ -38,6 +38,19 @@ renderers. It draws on the CPU, so it takes several minutes.
 traces the sun, the sky and the light that surfaces pass on to each other.
 ReSTIR GI is slower; lower its resolution if it does not keep up.
 
+## Recording a video
+
+`/paper` and `/particle_paper` can record a sheet that folds from flat to an
+angle. Turn the camera until the view is right, open **Record**, choose the angle,
+the time and the size (up to 4K at 60 frames per second), and press the button.
+The page takes as long as it needs for every picture, so the MP4 is smooth even
+if the simulation is not. It uses the renderer that is selected; with ReSTIR GI,
+more samples per picture take longer and look cleaner.
+
+A large pattern keeps folding for a while after the angle is reached. **Settle when
+folded** gives it up to 60 s for that, and **speed up settling** shortens them in
+the video: 30 s at 8× fill 4 s. The simulation takes the same steps at any speed.
+
 ## Code
 
 ```
@@ -45,6 +58,7 @@ ReSTIR GI is slower; lower its resolution if it does not keep up.
 sim/         solvers: body (XPBD particles), crease, fold and contact (origami), garment, automaton
 render/      white box, sky and sun, BVH, rasterizer, ReSTIR GI
 ui.js        the panel next to the canvas
+record.js    recording of videos, written to a file by mp4.js
 tools/       server, build, tests, baking of the models
 tests/       scripts that check the solvers
 rust/        the earlier Rust version, still used for the native command line

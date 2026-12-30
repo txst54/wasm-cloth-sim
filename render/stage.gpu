@@ -4,6 +4,9 @@ import "raster.gpu"
 import "restir.gpu"
 
 let image = nil, tracing = false, activity = [0], speed = 1, sampleCount = 0
+// While a video is recorded, how many times this pose has been drawn before.
+// Such a picture is averaged over many samples, without a trace of the last pose.
+let retake = -1
 fn felt(sum) -> void: speed = sum[0]
 
 // Add up how far the vertices moved, to tell when the picture has settled.
@@ -17,6 +20,8 @@ fn watch(position, last) -> void
 fn render(traced: bool, sharpness: float, turning = false) -> void
   let count = max(1,tree.corner.len)
   still = 0 if view.changed or turning or speed > .00002*count else still+1
+  if retake >= 0: still = 0 if retake == 0 else 3+retake
+  anew = retake == 0
   if traced
     let w = max(16,round(width*sharpness)), h = max(16,round(height*sharpness))
     if image == nil or image.width != w or image.height != h

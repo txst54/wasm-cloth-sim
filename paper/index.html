@@ -23,9 +23,11 @@
     <gpu-app src="../paper.gpu"></gpu-app>
     <script type="module">
       import { start, picker, give, button, press } from '../ui.js'
+      import { recorder } from '../record.js'
       start('Paper', sections => {
         sections.get('Pattern').append(picker('or open a .cp file', '.cp,.txt', (name, bytes) => give('custom.cp', bytes)))
         sections.get('Pattern').append(button('reset (r)', () => press('r')))
+        recorder(sections.get('Fold'))
       })
     </script>
   </body>

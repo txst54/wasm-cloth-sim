@@ -46,11 +46,26 @@ on change "resolution": rebuild()
 on key "r": rebuild()
 on press left: if view.picked >= 0: body.grabbed()
 
-fn simulate() -> void
+// The recorder in record.js sets these before every frame that it asks for.
+param film_retake = -1    // -1: not recording. 0: take the next step. Above: draw it again
+param film_angle = 0      // where the folding should be after the step, in degrees
+param film_skip = false   // take the step without drawing it
+
+fn advance() -> void
+  retake = film_retake
+  if retake < 0
+    view.walk()
+    for k in body.due(): simulate(fold_angle*pi/180,fold_speed*pi/180/60)
+  else if retake == 0
+    view.picked = -1
+    let goal = film_angle*pi/180
+    simulate(goal,abs(goal-angle))
+
+// One step towards the angle `goal`, by at most `most`, in radians.
+fn simulate(goal: float, most: float) -> void
   let n = round(substeps), h = time_step/n
-  let goal = fold_angle*pi/180, rate = fold_speed*pi/180/n/60
   for k in n
-    foldTowards(goal,rate)
+    foldTowards(goal,most/n)
     body.advance(h, g if gravity else 0, exp(-damping*h))
     for round in round(iterations)
       bend(pow(10,-crease_soft),pow(10,-facet_soft),h)
@@ -63,6 +78,7 @@ fn simulate() -> void
     body.finish(h)
 
 fn show() -> void
+  if film_skip and film_retake == 0: return
   present(renderer == "ReSTIR GI",sharpness)
   if wireframe: drawCreases()
 

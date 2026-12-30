@@ -8,7 +8,7 @@ if (!existsSync('wgpudl/dist/wgpudl.js') || !existsSync('gpukit/gpu')) {
 }
 rmSync('dist', { recursive: true, force: true })
 mkdirSync('dist')
-const files = readdirSync('.').filter(f => /\.(gpu|css|svg)$|^(ui|automaton|body_fit|garment_designer)\.js$|^(index\.html|sphere\.png)$/.test(f))
+const files = readdirSync('.').filter(f => /\.(gpu|css|svg)$|^(ui|record|mp4|automaton|body_fit|garment_designer)\.js$|^(index\.html|sphere\.png)$/.test(f))
 const pages = readdirSync('.').filter(f => existsSync(`${f}/index.html`) && !['dist', 'wgpudl', 'gpukit'].includes(f))
 for (const f of [...files, ...pages, 'sim', 'render', 'wgpudl/dist', 'gpukit/gpu']) cpSync(f, `dist/${f}`, { recursive: true })
 // The models are only the source of head.json and body.json.

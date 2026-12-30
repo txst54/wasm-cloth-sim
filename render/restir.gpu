@@ -13,6 +13,7 @@ let traceSize = vec2(640,360)         // of the image that is traced, in pixels
 let oldView = mat4()             // last frame's camera
 let still = 0                    // frames since anything moved
 let forget = true
+let anew = false                 // start the average of the picture again
 TINY := .0000001
 NEIGHBORS := 3
 RADIUS := 14                     // pixels
@@ -162,7 +163,7 @@ struct Film
   mean: vec3, count: float
 fn film(uv: vec2) -> Film
   let h = sample(visible,uv), fresh = tinted(uv)
-  if forget or not inside(h.old): return Film(fresh,1)
+  if forget or anew or not inside(h.old): return Film(fresh,1)
   let old = previous(h.old), n = min(old.count+1, 200 if still > 2 else 5), mean = old.mean
   if still <= 2
     // History may show another surface. Keep it near what is there now.
