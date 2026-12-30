@@ -4,7 +4,14 @@ Cloth, origami and garments simulated with XPBD on the GPU, in the browser. The
 simulations and the renderers are written in [wgpudl](https://github.com/txst54/wgpudl).
 You can play around with them on my website at https://cloth.clintwang.com.
 
-![A folded waterbomb tessellation](docs/images/paper.jpg)
+![A folded Miura-ori](docs/images/miura.jpg)
+
+| | |
+|---|---|
+| ![A folded waterbomb tessellation](docs/images/waterbomb.jpg) | ![A cube that flies through a hanging cloth](docs/images/cloth.jpg) |
+| ![Particle cloth on a ball](docs/images/particle.jpg) | ![Cloth on a head](docs/images/head.jpg) |
+
+Rendered in the browser with ReSTIR GI.
 
 ## Running
 
