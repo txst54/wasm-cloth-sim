@@ -7,8 +7,8 @@ import tree from "render/tree.gpu"
 import "sim/contact.gpu"
 // The name, the file, the detail, and the shares of creases that may stay open
 // and of edges that may cross. Coarse sheets and hex_torso do cross themselves.
-let files = [["miura_ori",file("assets/miura_ori.cp"),1,0,0],["waterbomb_tess",file("assets/waterbomb_tess.cp"),1,.02,.3],
-  ["waterbomb_tess",file("assets/waterbomb_tess.cp"),24,.02,.02],["hex_torso",file("assets/hex_torso.cp"),1,.15,1]]
+let files = [["miura_ori",file("assets/patterns/miura_ori.cp"),1,0,0],["waterbomb_tess",file("assets/patterns/waterbomb_tess.cp"),1,.02,.3],
+  ["waterbomb_tess",file("assets/patterns/waterbomb_tess.cp"),24,.02,.02],["hex_torso",file("assets/patterns/hex_torso.cp"),1,.15,1]]
 let which = -1, count = 0, failed = 0, waiting = false, held = [[0],[0]], pierced = [0]
 FOLDED := 75
 OPENED := 200

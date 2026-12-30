@@ -5,7 +5,7 @@ import { serve } from './serve.mjs'
 
 const PORT = 5199, PAGES = ['', 'paper/', 'particle/', 'particle_paper/', 'head/', 'garment_designer/', 'body_fit/', 'automaton/', 'paper_wireframe/']
 const only = process.argv[2]
-const server = serve('.', PORT)
+const server = serve('site', PORT)
 const browser = await chromium.launch({
   executablePath: process.env.CHROMIUM,
   args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan,WebGPU', '--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist', '--no-sandbox'],
@@ -34,7 +34,7 @@ for (const name of ['patterns', 'fold', 'contact']) {
       await page.waitForTimeout(200)
     }
     throw new Error('did not finish')
-  }, `<script type="module" src="/wgpudl/dist/wgpudl.js"></script><gpu-app src="/test-${name}.gpu"></gpu-app>`)
+  }, `<script type="module" src="/lib/wgpudl/dist/wgpudl.js"></script><gpu-app src="/test-${name}.gpu"></gpu-app>`)
   if (errors.length) { failed++; console.log(`FAILED ${name}: ${errors[0]}`) }
 }
 for (const path of PAGES) {

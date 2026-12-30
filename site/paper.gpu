@@ -1,0 +1,8 @@
+// Origami: a crease pattern folded by XPBD hinges.
+canvas(title: "psim — paper folding simulation")
+import "sim/origami.gpu"
+
+setUp()
+on frame
+  advance()
+  show()

@@ -1,16 +1,15 @@
-// Collect what the site needs in dist/. There is nothing to compile: the
-// browser loads the .gpu scripts and wgpudl as they are.
-import { cpSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
+// Copies the site to dist/. There is nothing to compile: the browser loads the
+// .gpu scripts and wgpudl as they are.
+import { cpSync, existsSync, rmSync } from 'node:fs'
 
-if (!existsSync('wgpudl/dist/wgpudl.js') || !existsSync('gpukit/gpu')) {
+// Of the submodules, the site only uses these folders.
+const LIBRARIES = ['lib/wgpudl/dist', 'lib/gpukit/gpu']
+
+if (!LIBRARIES.every(f => existsSync(`site/${f}`))) {
   console.error('The submodules are missing. Run: git submodule update --init')
   process.exit(1)
 }
 rmSync('dist', { recursive: true, force: true })
-mkdirSync('dist')
-const files = readdirSync('.').filter(f => /\.(gpu|css|svg)$|^(ui|record|mp4|automaton|body_fit|garment_designer)\.js$|^(index\.html|sphere\.png)$/.test(f))
-const pages = readdirSync('.').filter(f => existsSync(`${f}/index.html`) && !['dist', 'wgpudl', 'gpukit'].includes(f))
-for (const f of [...files, ...pages, 'sim', 'render', 'wgpudl/dist', 'gpukit/gpu']) cpSync(f, `dist/${f}`, { recursive: true })
-// The models are only the source of head.json and body.json.
-cpSync('assets', 'dist/assets', { recursive: true, filter: f => !f.endsWith('.obj') })
-console.log(`dist: ${pages.length + 1} pages`)
+cpSync('site', 'dist', { recursive: true, filter: f => !f.replaceAll('\\', '/').startsWith('site/lib') })
+for (const f of LIBRARIES) cpSync(`site/${f}`, `dist/${f}`, { recursive: true })
+console.log('The site is in dist/')

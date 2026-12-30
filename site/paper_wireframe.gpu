@@ -1,0 +1,23 @@
+// A backdrop for other pages: a tessellation that folds and turns slowly, drawn
+// as lines, with the messages of the solver running next to it.
+canvas(title: "psim — paper folding simulation")
+import "sim/origami.gpu"
+
+pattern = "waterbomb_tess"
+
+view.frameAt((0,0,0), 3.0, .3, .55); view.spin = 10*pi/180*.02
+drawAll = true; creaseWidth = .003
+inks = [(.25,.25,.25),(.7,.7,.7),(.501,.5127,.23578),(.25,.25,.25),(.25,.25,.25)]
+rebuild()
+let steps = 0, wait = 0, off = 0, seen = [0]
+
+on frame
+  view.walk()
+  for k in body.due(): followSliders(); steps += 1
+  read(body.q,view.received)
+  drawCreases()
+  if time > 1 and fold_angle == 0: fold_angle = 90
+  if wait < time: wait = time+.12; measure(tell)
+fn tell(r) -> void
+  off = r[0]*180/pi
+  print("step {steps}  angle {angle*180/pi:.1}/{fold_angle:.0}  hinge residual {off:.3} deg  {hinges.len} hinges  {body.q.len} vertices  {fps:.0} fps")

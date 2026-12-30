@@ -2,8 +2,8 @@
 // The solver works like on the paper page, but as fast as it can.
 canvas(64,64)
 import "sim/fold.gpu"
-let files = [["line",file("assets/line.cp"),1],["lines",file("assets/lines.cp"),1],["miura_ori",file("assets/miura_ori.cp"),1],["miura_ori",file("assets/miura_ori.cp"),24],
-  ["waterbomb",file("assets/waterbomb.cp"),1],["waterbomb_tess",file("assets/waterbomb_tess.cp"),1],["hex_torso",file("assets/hex_torso.cp"),1]]
+let files = [["line",file("assets/patterns/line.cp"),1],["lines",file("assets/patterns/lines.cp"),1],["miura_ori",file("assets/patterns/miura_ori.cp"),1],["miura_ori",file("assets/patterns/miura_ori.cp"),24],
+  ["waterbomb",file("assets/patterns/waterbomb.cp"),1],["waterbomb_tess",file("assets/patterns/waterbomb_tess.cp"),1],["hex_torso",file("assets/patterns/hex_torso.cp"),1]]
 let which = -1, count = 0, held = [[0],[0]], failed = 0, waiting = false
 param pick = -1
 on change "pick": which = pick-1; next()

@@ -2,7 +2,7 @@
 """Turn an OBJ file into the JSON that sim/solid.gpu loads.
 
     pip install numpy trimesh fast-simplification scipy
-    python tools/bake.py assets/male_head1.obj assets/head.json --faces 20000
+    python tools/bake.py models/male_head1.obj site/assets/models/head.json --faces 20000
 
 The mesh is centered and scaled to fit -1..1. The output holds fewer triangles
 for drawing, and signed distances to the full surface for collisions. All

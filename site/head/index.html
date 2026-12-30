@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>psim — cloth on head</title>
+    <meta name="description" content="Particle cloth falling onto the model of a head, with collisions against a distance field. Runs in the browser on WebGPU, written in wgpudl." />
+
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="psim — cloth on head" />
+    <meta property="og:description" content="Particle cloth falling onto the model of a head, with collisions against a distance field. Runs in the browser on WebGPU, written in wgpudl." />
+    <meta property="og:image" content="/preview.jpg" />
+
+    <meta name="twitter:card" content="summary_large_image" />
+
+    <link rel="stylesheet" href="../ui/style.css" />
+  </head>
+  <body>
+    <gpu-app src="../head.gpu"></gpu-app>
+    <script type="module">
+      import { start, resetButton } from '../ui/panel.js'
+      start('Cloth on head', sections => sections.get('Cloth').append(resetButton()))
+    </script>
+  </body>
+</html>

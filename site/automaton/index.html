@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>psim — automaton planner</title>
+    <meta name="description" content="A tiny text language for 2D kinetic-art automata (gear trains and crank-slider pistons): edit it live, spin the input, and export layered SVG for a laser cutter." />
+    <link rel="stylesheet" href="../ui/style.css" />
+  </head>
+  <body>
+    <gpu-app src="../automaton.gpu"></gpu-app>
+    <div id="editor-pane">
+      <div id="editor-title">automaton.auto: gears, pins and pistons (see the comments in the starter file)</div>
+      <textarea id="editor" aria-label="mechanism" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+      <div id="errors" class="message" role="alert"></div>
+      <div id="warnings" class="message"></div>
+    </div>
+    <script type="module" src="automaton.js"></script>
+  </body>
+</html>

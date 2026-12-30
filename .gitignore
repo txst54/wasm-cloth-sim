@@ -8,7 +8,6 @@ pnpm-debug.log*
 lerna-debug.log*
 
 node_modules
-rust/pkg
 dist
 dist-ssr
 *.local

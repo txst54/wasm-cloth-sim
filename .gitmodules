@@ -1,8 +1,8 @@
 [submodule "wgpudl"]
-	path = wgpudl
+	path = site/lib/wgpudl
 	url = https://github.com/txst54/wgpudl.git
 	branch = main
 [submodule "gpukit"]
-	path = gpukit
+	path = site/lib/gpukit
 	url = https://github.com/txst54/gpukit.git
 	branch = main

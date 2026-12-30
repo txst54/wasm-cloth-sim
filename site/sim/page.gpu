@@ -1,0 +1,24 @@
+// Wiring that every 3D page shares: from the simulation to the picture. A page
+// imports sim/body.gpu as `body` first, then this file without an alias.
+import "../render/stage.gpu"
+
+param renderer = "sunlight" in ["sunlight","ReSTIR GI"] "Light: renderer"
+param sharpness = .5 in .2..1 "Light: ReSTIR resolution"
+
+// Show body.faces with one color for each triangle, and triangles that stand
+// still.
+fn cover(colors) -> void: coverWith(colors,[],[],vec3(1))
+fn coverWith(colors, fixed, fixedNormals, fixedColor) -> void
+  let index = body.faces.map(t -> list(t)).flat()
+  setTriangles(body.rest, index, colors, fixed, fixedNormals, fixedColor)
+  view.latest = body.rest; view.picked = -1
+  forget = true
+
+// `turning`: something else than the sheet moves.
+fn present(turning = false) -> void
+  if tree.smooth: body.shade()
+  tree.follow(body.q,body.normal)
+  watch(body.q,body.shown)
+  read(body.q,view.received)
+  render(renderer == "ReSTIR GI",sharpness,turning)
+  body.markShown()

@@ -1,0 +1,10 @@
+// Origami with thickness: a fine sheet whose layers are kept apart.
+canvas(title: "psim — particle paper simulation")
+import "sim/origami.gpu"
+
+pattern = "waterbomb_tess"; resolution = 64; self_collision = true
+
+setUp()
+on frame
+  advance()
+  show()

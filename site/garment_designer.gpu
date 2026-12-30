@@ -1,0 +1,104 @@
+// Draws sewing patterns and, next to them, the mesh that they become. The page
+// keeps the pattern and sends it whenever it changes.
+canvas(title: "psim — garment designer")
+import garment from "sim/garment.gpu"
+import board from "render/shapes.gpu"
+
+UNIT := 200                    // pixels for one unit of the pattern
+let origin = vec2(330,0)       // where (0,0) is, in pixels from the bottom left
+let colors = [(.50,.70,1),(1,.70,.50),(.62,1,.50),(1,.50,.84),(.50,1,.91),(1,.91,.50)]
+let state = nil, labels = [], preview = 0, meshed = false, due = -1, drawnFor = vec2(0), low = vec2(0), span = vec2(1)
+
+fn at(p) -> vec2 = (p[0],-p[1])       // the pattern has y up, the screen y down
+fn hue(h: float) -> vec3 = mix(vec3(1),clamp(abs(fract(h+(1,2/3,1/3))*6-3)-1,0,1),.85)
+param command = 0
+on change "command": obey(json("command"+".json"))
+fn obey(c) -> void
+  if c.op == "show"
+    state = c; compose()
+    if c.remesh: due = time+.15
+  else if c.op == "locate"
+    // A click: its place in the pattern and the vertex next to it, if any.
+    let p = (c.x-origin.x,height-origin.y-c.y)/UNIT, best = 12/UNIT, found = [-1,-1]
+    for i, panel in state.spec.panels
+      if i in state.hidden: continue
+      for k, q in panel.boundary
+        let d = distance(p,(q[0],q[1]))
+        if d < best: best = d; found = [i,k]
+    print("@x {p.x}"); print("@y {p.y}"); print("@panel {found[0]}"); print("@vertex {found[1]}")
+
+fn compose() -> void
+  board.clear(); labels = []; drawnFor = (width,height); preview = width-max(260,.27*width)
+  for x in 0..=ceil(width/UNIT): board.line([(x,1),(x,-height/UNIT-1)],(1,1,1,.07),1)
+  for y in 0..=ceil(height/UNIT): board.line([(-2,-y),(width/UNIT,-y)],(1,1,1,.07),1)
+  let picked = state.picked
+  for i, panel in state.spec.panels
+    if i in state.hidden: continue
+    let color = colors[i%6], outline = panel.boundary.map(p -> at(p))
+    board.add([outline],vec3(0),(color,.2),2)
+    for k, p in outline
+      let on = picked.filter(q -> q[0] == i and q[1] == k).len > 0
+      board.dot2(p,7 if on else 4,(1,.88,0,1) if on else (color,1))
+      labels.push([str(k),p,(6,-6),"10px monospace","#fff"])
+    labels.push([panel.id,outline[0],(4,-20),"bold 12px monospace","#fff"])
+  for i, s in state.spec.seams
+    let tint = (hue(i*67/360),1)
+    run(s.panel_a,s.chain_a,tint,4,false); run(s.panel_b,s.chain_b,tint,4,false)
+  let p = state.pending
+  if p != nil: run(p.panel_a,p.chain_a,(0,.9,1,1),5,true); run(p.panel_b,p.chain_b,(1,0,.78,1),5,true)
+  if state.draft.len
+    let line = state.draft.map(p -> at(p))
+    if line.len > 1: board.line(line,(1,1,1,.8),2)
+    for q in line: board.dot2(q,4,vec4(1))
+// One side of a seam. The arrow shows in which direction it is sewn.
+fn run(panel, chain, tint, wide, arrow) -> void
+  if panel in state.hidden: return
+  let line = [at(state.spec.panels[panel].boundary[k]) for k in chain]
+  board.line(line,tint,wide)
+  if arrow
+    let tip = line[-1], back = normalize(line[-2]-tip)*14/UNIT, side = (-back.y,back.x)*.42
+    board.add([[tip,tip+back+side,tip+back-side]],vec3(0),tint,1)
+
+fn meshPreview() -> void
+  meshed = garment.sew(state.spec)
+  if not meshed: return
+  let flat = garment.points.map(p -> vec2(p.x,-p.y))
+  low = min(flat); span = max(max(flat)-low,vec2(.01))
+  let p = flat, seen = {}
+  for t in garment.triangles for i, a, b in [(t.x,t.y),(t.y,t.z),(t.z,t.x)]: seen[min(a,b)*garment.STRIDE+max(a,b)] = true
+  netLines = [(p[floor(k/garment.STRIDE)],p[k%garment.STRIDE]) for k in seen.keys()]
+  seamLines = [(p[s.x],p[s.y]) for s in garment.seams]
+
+// Lines one pixel wide, many at once.
+let netLines = [], seamLines = [], ribbon = mesh(pos: [(0,-1),(1,-1),(1,1),(0,-1),(1,1),(0,1)])
+let place = vec2(0), size = 1
+fn along(pos: vec2, ends: vec4, wide: float) -> vec4
+  let a = ends.xy*size+place, b = ends.zw*size+place, d = normalize(b-a), p = mix(a,b,pos.x)+(-d.y,d.x)*pos.y*wide/2
+  return (2*p.x/width-1,1-2*p.y/height,0,1)
+fn plain(ink: vec4) -> vec4 = ink
+fn paper(uv: vec2) -> vec3 = (.079,.086,.102) if uv.x*width < preview else (.047,.051,.063)
+
+on frame
+  draw screen with paper, depth: false
+  if state != nil
+    if width != drawnFor.x or height != drawnFor.y: compose()
+    if due >= 0 and time > due: due = -1; meshPreview()
+    board.zoom = UNIT; board.offset = (origin.x,height-origin.y)
+    board.show()
+    for l in labels
+      let p = l[1]*UNIT+board.offset+l[2]
+      if p.x < preview: text(l[0],p.x,p.y,l[3],l[4])
+    // The preview covers what reaches into it.
+    draw ribbon with cover, coverColor, depth: false, cull: false
+    text("the mesh, with seams in yellow",preview+10,18+NAVIGATION,"11px monospace","#ffffff88")
+    let wide = width-preview
+    if state.spec.panels.len and meshed
+      size = min(wide/span.x,(height-NAVIGATION-40)/span.y)*.85
+      place = (preview+wide/2,NAVIGATION+(height-NAVIGATION)/2)-(low+span/2)*size
+      if netLines.len: draw ribbon with along, plain, ends: netLines, wide: 1, ink: (1,1,1,.38), blend: "alpha", depth: false, cull: false
+      if seamLines.len: draw ribbon with along, plain, ends: seamLines, wide: 2, ink: (1,.88,0,1), blend: "alpha", depth: false, cull: false
+      text("{garment.points.len} vertices, {garment.triangles.len} triangles, {garment.seams.len} stitches",preview+10,height-10,"11px monospace","#ffffff99")
+    else if state.spec.panels.len and garment.problem != "": text(garment.problem,preview+10,height-10,"11px monospace","#ff6b6b")
+NAVIGATION := 160   // height of the list of pages above the preview
+fn cover(pos: vec2) -> vec4 = (2*mix(preview,width,pos.x)/width-1,pos.y,0,1)
+fn coverColor() -> vec3 = (.047,.051,.063)
