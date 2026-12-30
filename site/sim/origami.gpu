@@ -1,0 +1,104 @@
+// The parts that the paper pages have in common. A page imports this file, sets
+// the parameters that it wants to start with and calls rebuild().
+import "fold.gpu"
+import "contact.gpu"
+import "page.gpu"
+
+param pattern = "miura_ori" in ["line","lines","miura_ori","waterbomb","waterbomb_tess","hex_torso"] "Pattern: crease pattern"
+param resolution = 1 in 1..200 "Pattern: resolution"
+param wireframe = false "Pattern: show creases"
+param fold_angle = 0 in 0..180 "Fold: angle (°)"
+param fold_speed = 90 in 10..720 "Fold: speed (°/s)"
+param crease_soft = 2 in 0..6 "Fold: crease compliance (1e-x)"
+param facet_soft = 2 in 0..6 "Fold: facet compliance (1e-x)"
+param method = "distance" in ["distance","shape matching"] "Sheet: stretch by"
+param stretch = true "Sheet: stretch"
+param stretch_soft = 4.7 in 2..12 "Sheet: stretch compliance (1e-x)"
+param match_weight = .5 in 0..1 "Sheet: shape matching weight"
+param pulling_weight = .5 in 0..1 "Pull: weight"
+param pulling_area = 1 in 0..20 "Pull: area (edges)"
+param gravity = false "World: gravity"
+param g = -9.8 in -20..0 "World: g"
+param self_collision = false "World: self-collision"
+param thickness = .004 in .001..0.02 "World: gap between layers"
+param firmness = .5 in .05..1 "World: collision firmness"
+param damping = 2 in 0..20 "Solver: damping (1/s)"
+param time_step = .0167 in .001..0.033 "Solver: time per frame"
+param substeps = 25 in 5..80 "Solver: substeps"
+param iterations = 1 in 1..10 "Solver: iterations"
+let files = {
+  line: file("assets/patterns/line.cp"), lines: file("assets/patterns/lines.cp"),
+  miura_ori: file("assets/patterns/miura_ori.cp"), hex_torso: file("assets/patterns/hex_torso.cp"),
+  waterbomb: file("assets/patterns/waterbomb.cp"), waterbomb_tess: file("assets/patterns/waterbomb_tess.cp")}
+
+tree.smooth = false
+FRONT := (.70,.12,.06)
+hasBack = true; backTint = (.90,.84,.72)
+let custom = nil          // a pattern loaded by the visitor
+
+fn rebuild() -> void
+  loadPattern(custom if custom != nil else files[pattern], resolution)
+  body.floorAt = world.groundHeight
+  cover(fill(body.faces.len,FRONT)); settle(); listCreases()
+param upload = 0
+on change "upload": custom = file("custom"+".cp"); rebuild()
+on change "pattern": custom = nil; rebuild()
+on change "resolution": rebuild()
+on key "r": rebuild()
+on press left: if view.picked >= 0: body.grabbed()
+
+// The recorder in recording/record.js sets these before every frame that it asks for.
+param film_retake = -1    // -1: not recording. 0: take the next step. Above: draw it again
+param film_angle = 0      // where the folding should be after the step, in degrees
+param film_skip = false   // take the step without drawing it
+
+fn advance() -> void
+  retake = film_retake
+  if retake < 0
+    view.walk()
+    for k in body.due(): followSliders()
+  else if retake == 0
+    view.picked = -1
+    let goal = film_angle*pi/180
+    simulate(goal,abs(goal-angle))
+
+fn followSliders() -> void: simulate(fold_angle*pi/180,fold_speed*pi/180/60)
+// One step towards the angle `goal`, by at most `most`, in radians.
+fn simulate(goal: float, most: float) -> void
+  let n = round(substeps), h = time_step/n
+  for k in n
+    foldTowards(goal,most/n)
+    body.advance(h, g if gravity else 0, exp(-damping*h))
+    for round in round(iterations)
+      bend(pow(10,-crease_soft),pow(10,-facet_soft),h)
+      if stretch and method == "distance": body.stretch(edges,pow(10,-stretch_soft),h)
+      if stretch and method == "shape matching": body.matchTriangles(match_weight)
+    if not self_collision: skipped = true
+    else if k%EVERY == 0: keepApart(goal,thickness,firmness,EVERY*h)
+    if gravity: body.touch(.004)
+    body.carry(view.picked,view.goal,pulling_area*body.topo.meanLength,pulling_weight)
+    body.finish(h)
+
+// The pages paper and particle_paper: a sheet that floats above the ground.
+fn setUp() -> void
+  world.groundHeight = -1
+  view.frameAt((0,-.1,0), 3.2, .5, .32); view.lowest = -.9
+  rebuild()
+fn show() -> void
+  if film_skip and film_retake == 0: return
+  present()
+  if wireframe: drawCreases()
+
+// Creases as thin ribbons that face the camera.
+let creaseEnds = [vec2(0)], creaseInk = [vec3(0)], creaseWidth = .0022, drawAll = false, ribbon = nil
+let inks = [(.93,.91,.86),(1,.22,.10),(.12,.42,1),(.5,.5,.5),(.5,.5,.5)]   // border, mountain, valley, others
+fn listCreases() -> void
+  creaseEnds = []; creaseInk = []; ribbon = mesh(pos: [(0,-1),(1,-1),(1,1),(0,-1),(1,1),(0,1)])
+  for i, a, b, rest in edges
+    let kind = crease.kinds[crease.link(a,b)] or crease.FACET
+    if drawAll or kind <= crease.VALLEY: creaseEnds.push((a,b)); creaseInk.push(inks[kind-1])
+fn alongCrease(pos: vec2, ends: vec2) -> vec4
+  let a = body.q[ends.x], b = body.q[ends.y], p = mix(a,b,pos.x), toEye = unit(view.cam.eye-p)
+  return view.cam.viewproj*(p+unit(cross(b-a,toEye))*pos.y*creaseWidth+toEye*.004,1)
+fn inked(ink: vec3) -> vec3 = ink
+fn drawCreases() -> void: draw ribbon with alongCrease, inked, ends: creaseEnds, ink: creaseInk, cull: false

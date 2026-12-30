@@ -1,0 +1,81 @@
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { width: 100%; height: 100%; background: #14161a; overflow: hidden; }
+body, input, select, button, textarea { font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+
+/* ui/panel.js draws the controls instead of the panel that wgpudl adds. */
+gpu-app > div { display: none !important; }
+gpu-app > pre:not(.error) { display: none; }
+body.dark { background: #000; }
+
+.panel {
+  position: fixed; top: 16px; z-index: 10; max-height: calc(100vh - 32px); overflow-y: auto;
+  padding: 14px; border-radius: 12px; color: #ffffffd9; background: #000000b8;
+  backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); user-select: none;
+  scrollbar-width: thin; scrollbar-color: #fff3 transparent;
+}
+#controls { left: 16px; width: 256px; }
+#controls.wide { width: 296px; }
+#nav { right: 16px; padding: 12px; }
+.panel h1 { font-size: 14px; margin-bottom: 8px; }
+.panel h2 { font-size: 10px; font-weight: 400; letter-spacing: .05em; text-transform: uppercase; color: #fff8; margin-bottom: 6px; }
+.panel a { display: block; padding: 2px 0; color: #ffffff8c; text-decoration: none; }
+.panel a:hover, .panel a.here { color: #fff; }
+.panel a.here { font-weight: 700; }
+.panel p { color: #fff9; margin-bottom: 8px; }
+.panel details { border-top: 1px solid #ffffff1f; padding: 8px 0 4px; }
+.panel summary { cursor: pointer; font-weight: 700; margin-bottom: 6px; }
+.panel .row { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; align-items: center; margin-bottom: 7px; }
+.panel .row > span { color: #ffffffa6; }
+.panel .row > output { color: #ffffffe6; }
+.panel .row > input[type=range] { grid-column: 1 / -1; width: 100%; accent-color: #f5a742; }
+.panel .row > select { grid-column: 1 / -1; width: 100%; }
+.panel input[type=checkbox] { accent-color: #f5a742; }
+.panel select, .panel input[type=number], .panel input[type=text] { color: #fff; background: #0009; border: 1px solid #fff3; border-radius: 4px; padding: 3px 4px; }
+.panel select option { background: #222; }
+.panel input[type=file] { width: 100%; margin: 2px 0 8px; color: #fff9; }
+.panel button { width: 100%; margin-bottom: 6px; padding: 5px 8px; color: #fff; background: #ffffff1a; border: 1px solid #ffffff26; border-radius: 6px; cursor: pointer; }
+.panel button:hover { background: #ffffff33; }
+.panel button.small { width: auto; margin: 0 0 0 4px; padding: 0 5px; }
+.panel button.on { background: #b86e16; }
+.panel .item { display: flex; justify-content: space-between; align-items: center; padding: 2px 0; color: #ffffffb3; }
+.panel .item label { display: flex; gap: 5px; align-items: center; overflow-wrap: anywhere; }
+.panel .bad { color: #ff9a8a; }
+:focus-visible { outline: 2px solid #f5a742; outline-offset: 1px; }
+
+#loading { position: fixed; inset: 0; z-index: 50; display: grid; place-content: center; justify-items: center; gap: 12px; color: #ffffffe6; background: #0000008c; }
+#loading::before { content: ''; width: 28px; height: 28px; border-radius: 50%; border: 3px solid #ffffff2e; border-top-color: #ffffffe6; animation: turn .8s linear infinite; }
+#loading.failed::before { display: none; }
+#loading.failed { max-width: 100%; padding: 24px; text-align: center; }
+@keyframes turn { to { transform: rotate(360deg); } }
+
+/* The running log next to the paper wireframe. Move it with these properties. */
+#sim-console {
+  position: fixed; top: var(--sim-console-top, 60vh); left: var(--sim-console-left, 30%); transform: translateX(-50%);
+  width: var(--sim-console-width, 100ch); height: var(--sim-console-height, 40vh);
+  z-index: 40; padding: 8px 12px; overflow: hidden; pointer-events: none; white-space: pre; color: #fff3; line-height: 1.35;
+}
+
+/* The text next to the automaton */
+#editor-pane { position: fixed; inset: 0 auto 0 0; z-index: 5; width: max(280px, 36vw); display: flex; flex-direction: column; border-right: 1px solid #ffffff1a; background: #14161a; }
+#editor-pane ~ #controls { left: calc(max(280px, 36vw) + 16px); width: 236px; }
+.dial { display: grid; place-items: center; width: 80px; height: 80px; margin: 4px auto; border: 2px solid #ffffff4d; border-radius: 50%; background: #ffffff0d; cursor: grab; touch-action: none; }
+.dial::before { content: ''; width: 4px; height: 34px; border-radius: 4px; background: #f5a742; transform: rotate(var(--turn, 0rad)) translateY(-50%); }
+#editor-title { padding: 6px 10px; color: #ffffff80; font-size: 11px; }
+#editor { flex: 1; padding: 10px; border: 0; outline: 0; resize: none; white-space: pre; overflow: auto; tab-size: 2; color: #d6e2ff; background: #0c0d10; line-height: 1.5; }
+.message { padding: 6px 10px; font-size: 11px; white-space: pre-wrap; max-height: 30vh; overflow: auto; }
+.message:empty { display: none; }
+#errors { color: #ff8a8a; background: #ff000014; border-top: 1px solid #ff000033; }
+#warnings { color: #ffd27f; background: #ffb40012; border-top: 1px solid #ffb40033; }
+@media (max-width: 700px) {
+  #controls { width: 210px; max-height: 45vh; }
+  #nav { padding: 8px; }
+}
+
+/* Recording a video */
+#guide { position: fixed; top: 0; bottom: 0; left: 50%; transform: translateX(-50%); z-index: 3; pointer-events: none; outline: 2px solid #f5a742; outline-offset: -2px; box-shadow: 0 0 0 100vw #0006; }
+#recording { top: auto; bottom: 24px; left: 50%; transform: translateX(-50%); width: 320px; z-index: 20; }
+#recording progress { width: 100%; margin: 8px 0; accent-color: #f5a742; }
+#guide[hidden], #recording[hidden] { display: none; }
+body.recording #controls, body.recording #nav { display: none; }
+.panel video { width: 100%; margin: 4px 0; border-radius: 6px; }
+.panel button:disabled { opacity: .5; cursor: default; }

@@ -1,0 +1,56 @@
+// Fold with self-collision, like the particle paper page, and open the sheet
+// again. The layers have to stay apart where the pattern allows it, and the
+// creases have to close nevertheless.
+canvas(64,64)
+import "sim/fold.gpu"
+import tree from "render/tree.gpu"
+import "sim/contact.gpu"
+// The name, the file, the detail, and the shares of creases that may stay open
+// and of edges that may cross. Coarse sheets and hex_torso do cross themselves.
+let files = [["miura_ori",file("assets/patterns/miura_ori.cp"),1,0,0],["waterbomb_tess",file("assets/patterns/waterbomb_tess.cp"),1,.02,.3],
+  ["waterbomb_tess",file("assets/patterns/waterbomb_tess.cp"),24,.02,.02],["hex_torso",file("assets/patterns/hex_torso.cp"),1,.15,1]]
+let which = -1, count = 0, failed = 0, waiting = false, held = [[0],[0]], pierced = [0]
+FOLDED := 75
+OPENED := 200
+tree.smooth = false
+fn next() -> void
+  which += 1; count = 0
+  if which == files.len: print("done {failed}"); return
+  loadPattern(files[which][1],files[which][2])
+  let index = body.faces.map(t -> list(t)).flat()
+  tree.build([body.rest[i] for i in index],index,[])
+  settle(); pierced = fill(edges.len,0)
+next()
+
+// Which edges go through a facet that they do not touch at their ends.
+fn pierce() -> void
+  tree.enclose(body.q)
+  gpu for i, a, b, l in edges
+    let p = body.q[a], d = body.q[b]-p, far = length(d), hit = 0, c = tree.nearest(p+.03*d,d/far,.94*far)
+    if c.id >= 0
+      let x = tree.source[3*c.id], y = tree.source[3*c.id+1], z = tree.source[3*c.id+2]
+      if x != a and y != a and z != a and x != b and y != b and z != b and min(c.uv) > .03 and c.uv.x+c.uv.y < .97 and abs(dot(unit(c.normal),d/far)) > .05: hit = 1
+    pierced[i] = hit
+
+on frame
+  if which < files.len and not waiting
+    let h = 1/60/25, goal = pi if count < FOLDED else 0
+    for s in 50
+      foldTowards(goal,pi/1500)
+      body.advance(h,0,exp(-2*h)); bend(.01,.01,h); body.stretch(edges,pow(10,-4.7),h)
+      if s%EVERY == 0: keepApart(goal,.004,.5,EVERY*h)
+      body.finish(h)
+    count += 1
+    if count == FOLDED or count == OPENED
+      waiting = true; pierce()
+      read(theta,t -> hold(0,t)); read(pierced,t -> hold(1,t)); read(body.q,judge)
+fn hold(i, x) -> void: held[i] = x
+fn judge(q) -> void
+  let creases = 0, open = 0, strain = 0, folded = count == FOLDED, through = sum(held[1])
+  for i, t in held[0]: if turn[i] != 0: creases += 1; if abs(t-turn[i]*angle) > .5: open += 1
+  for i, a, b, l in edges: strain += abs(distance(q[a],q[b])/l-1)/edges.len
+  let good = strain < .02 and (open <= files[which][3]*creases and through <= files[which][4]*edges.len if folded else open <= .02*creases)
+  if not good: failed += 1
+  print("{"ok" if good else "FAILED"} {"fold" if folded else "reopen"} {files[which][0]} at {files[which][2]} with collision: {open} of {creases} creases off, strain {strain:.4}, {through} of {edges.len} edges pierce")
+  waiting = false
+  if not folded: next()

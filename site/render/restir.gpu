@@ -1,0 +1,177 @@
+// Global illumination with ReSTIR for a scene that moves, after
+// github.com/txst54/webgl-pathtracer. Each pass reads the ones before it.
+//
+//   visible   first surface at each pixel and where it was in the last frame
+//   bounce    one bounce sample per pixel, merged with its history (reservoir)
+//   resolve   sunlight, plus bounce samples borrowed from nearby pixels
+//   gathered  light averaged along the motion of the surface
+//   calmed    light averaged over neighbours on the same surface
+//   film      tinted light, averaged for smooth edges
+//   picture   haze and tone mapping
+
+let traceSize = vec2(640,360)         // of the image that is traced, in pixels
+let oldView = mat4()             // last frame's camera
+let still = 0                    // frames since anything moved
+let forget = true
+let anew = false                 // start the average of the picture again
+TINY := .0000001
+NEIGHBORS := 3
+RADIUS := 14                     // pixels
+
+// Seeds, so that no two decisions share a random number
+JITTER := 0
+BOUNCE := 4
+SECOND := 8
+SUN_FIRST := 12
+SUN_SECOND := 16
+SUN_THIRD := 20
+MERGE := 24
+NEIGHBOR := 30
+
+fn cameraRay(uv: vec2) -> vec3
+  let p = (2*uv-1)*(traceSize.x/traceSize.y,-1)*tan(view.cam.fov*pi/360)
+  return unit(p.x*view.cam.right + p.y*view.cam.up - view.cam.back)
+fn inside(uv: vec2) -> bool = min(uv) >= 0 and max(uv) < 1
+
+struct Surface
+  p: vec3, normal: float       // encoded
+  old: vec2, tint: float, t: float   // t < 0 for the sky
+fn pack(c: vec3) -> float
+  let q = round(255*sqrt(clamp(c,0,1)))
+  return q.x+256*q.y+65536*q.z
+fn unpack(c: float) -> vec3 = ((c%256, floor(c/256)%256, floor(c/65536))/255)**2
+
+fn visible(uv: vec2) -> Surface
+  let ray = cameraRay(uv+((rng.random(JITTER),rng.random(JITTER+1))-.5)/traceSize)
+  let h = trace(view.cam.eye,ray,FAR)
+  if h.t >= FAR: return Surface(ray,0,uv,0,-1)
+  let clip = oldView*(h.before,1), old = clip.xy/max(.0001,clip.w)*(.5,-.5)+.5
+  // The jitter alone must not move the lookup to another pixel.
+  if length((old-uv)*traceSize) < .9: old = uv
+  return Surface(h.p+h.normal*EPS, code.encode(h.shade), old, pack(h.tint), h.t)
+
+// The last frame's pixel shows the same surface.
+fn matches(h: Surface, uv: vec2) -> bool
+  if forget or h.t < 0 or not inside(h.old): return false
+  let was = history(visible,h.old)
+  if was.t < 0: return false
+  return abs(was.t-h.t) < .05*h.t+.01 and dot(code.decode(was.normal),code.decode(h.normal)) > .8
+
+struct Reservoir
+  offset: vec3, glow: vec3     // to the lit point, and the light it sends
+  mean: float, count: float
+fn brightness(c: vec3) -> float = dot(c,(.2126,.7152,.0722))
+fn merge(a: Reservoir, b: Reservoir, seed: float) -> Reservoir
+  let sumA = a.mean*a.count, sumB = b.mean*b.count, count = a.count+b.count
+  let winner = a
+  if rng.random(seed)*(sumA+sumB) < sumB: winner = b
+  winner.count = count; winner.mean = (sumA+sumB)/max(1,count)
+  return winner
+
+fn bounce(uv: vec2) -> Reservoir
+  let h = sample(visible,uv)
+  if h.t < 0: return Reservoir(vec3(0),vec3(0),0,0)
+  let n = code.decode(h.normal), d = rng.cosine(n,BOUNCE), glow = vec3(0)
+  let second = trace(h.p,d,FAR), offset = d*FAR
+  if second.t >= FAR: glow = world.sky(d)
+  else
+    offset = d*second.t
+    let at = second.p+second.normal*EPS, e = rng.cosine(second.normal,SECOND)
+    let light = world.SUN_POWER*sunshine(at,second.normal,SUN_SECOND)
+    let third = trace(at,e,FAR)
+    if third.t >= FAR: light += world.sky(e)
+    else: light += third.tint*(world.SUN_POWER*sunshine(third.p+third.normal*EPS,third.normal,SUN_THIRD) + world.fill(third.normal))
+    glow = second.tint*light
+  let fresh = Reservoir(offset,glow,brightness(glow),1)
+  if not matches(h,uv): return fresh
+  let last = previous(h.old)
+  last.count = min(last.count, 20 if still > 2 else 6)
+  return merge(fresh,last,MERGE)
+
+struct Light
+  sun: float, bounced: vec3
+fn resolve(uv: vec2) -> Light
+  let h = sample(visible,uv)
+  if h.t < 0: return Light(0,vec3(0))
+  let n = code.decode(h.normal), glow = sample(bounce,uv)
+  for i in NEIGHBORS
+    let key = NEIGHBOR+4*i, angle = tau*rng.random(key)
+    let spot = uv+RADIUS*sqrt(rng.random(key+1))*(cos(angle),sin(angle))/traceSize
+    if not inside(spot): continue
+    let other = sample(visible,spot)
+    if other.t < 0 or dot(n,code.decode(other.normal)) < .94: continue
+    if abs(dot(other.p-h.p,n)) > .012*h.t: continue
+    let borrowed = reconnect(h,n,other,sample(bounce,spot))
+    if borrowed.count > 0: glow = merge(glow,borrowed,key+2)
+  // Keep the color of the chosen sample, at the mean brightness of all.
+  let light = glow.glow*min(6,glow.mean/max(TINY,brightness(glow.glow)))
+  return Light(sunshine(h.p,n,SUN_FIRST), min(light,vec3(8)))
+
+// Move a neighbour's sample to surface h. The solid angle under which the lit
+// point is seen changes; a count of zero means that it cannot be used.
+fn reconnect(h: Surface, n: vec3, other: Surface, r: Reservoir) -> Reservoir
+  let unusable = Reservoir(vec3(0),vec3(0),0,0), span = length(r.offset)
+  if r.count == 0 or span < EPS: return unusable
+  let from = r.offset/span
+  if span > .5*FAR
+    if dot(n,from) <= 0 or trace(h.p,from,FAR).t < FAR: return unusable
+    return r
+  let goal = other.p+r.offset, v = goal-h.p, far = length(v), d = v/max(TINY,far)
+  if dot(n,d) <= 0: return unusable
+  let seen = trace(h.p,d,far+.02)
+  if distance(seen.p,goal) > .012: return unusable
+  let oldCos = dot(from,code.decode(other.normal))*-dot(from,seen.normal), newCos = dot(d,n)*-dot(d,seen.normal)
+  let ratio = newCos*span*span/max(TINY,oldCos*far*far)
+  if ratio < .33 or ratio > 3: return unusable
+  let moved = r
+  moved.offset = v; moved.mean *= ratio
+  return moved
+
+struct Gathered
+  sun: float, bounced: vec3, count: float
+fn gathered(uv: vec2) -> Gathered
+  let h = sample(visible,uv), fresh = sample(resolve,uv)
+  if not matches(h,uv): return Gathered(fresh.sun,fresh.bounced,1)
+  let old = previous(h.old), n = min(old.count+1, 240 if still > 2 else 14)
+  return Gathered(mix(old.sun,fresh.sun,1/min(n, 240 if still > 2 else 4)), mix(old.bounced,fresh.bounced,1/n), n)
+
+TAPS := 20
+fn calmed(uv: vec2) -> Light
+  let h = sample(visible,uv), here = sample(gathered,uv)
+  if h.t < 0: return Light(0,vec3(0))
+  let n = code.decode(h.normal), sun = here.sun, sunWeight = 1.0, sum = here.bounced, weight = 1.0
+  let reach = 3.4/(1+here.count/60), turn = tau*rng.random(NEIGHBOR+20)
+  for i in TAPS
+    let a = 2.4*i+turn, r = sqrt(i+1), spot = uv+reach*r*(cos(a),sin(a))/traceSize
+    if not inside(spot): continue
+    let other = sample(visible,spot)
+    if other.t < 0 or abs(dot(n,h.p-other.p)) > .008*h.t: continue
+    let w = max(0,dot(n,code.decode(other.normal)))**24, near = sample(gathered,spot)
+    sum += near.bounced*w; weight += w
+    // Shadows are sharper than bounced light, so blur them less.
+    let s = w*max(0,1-r/2.4)
+    sun += near.sun*s; sunWeight += s
+  return Light(sun/sunWeight,sum/weight)
+
+fn tinted(uv: vec2) -> vec3
+  let h = sample(visible,uv)
+  if h.t < 0: return min(world.horizon(h.p),vec3(6))
+  let light = sample(calmed,uv)
+  return world.air(unpack(h.tint)*(world.SUN_POWER*light.sun+light.bounced),h.t)
+
+struct Film
+  mean: vec3, count: float
+fn film(uv: vec2) -> Film
+  let h = sample(visible,uv), fresh = tinted(uv)
+  if forget or anew or not inside(h.old): return Film(fresh,1)
+  let old = previous(h.old), n = min(old.count+1, 200 if still > 2 else 5), mean = old.mean
+  if still <= 2
+    // History may show another surface. Keep it near what is there now.
+    let low = fresh, high = fresh
+    for side in [(1,0),(-1,0),(0,1),(0,-1)]
+      let near = tinted(uv+side/traceSize)
+      low = min(low,near); high = max(high,near)
+    mean = clamp(mean,low,high)
+  return Film(mix(mean,fresh,1/n),n)
+
+fn picture(uv: vec2) -> vec3 = tone.gamma(tone.filmic(sample(film,uv).mean*exposure))

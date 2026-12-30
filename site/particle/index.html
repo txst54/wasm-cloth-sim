@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>psim — particle cloth simulation</title>
+    <meta name="description" content="Cloth of colliding particles that falls on a ball, simulated and path traced in the browser on WebGPU, written in wgpudl." />
+
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="psim — particle cloth simulation" />
+    <meta property="og:description" content="Cloth of colliding particles that falls on a ball, simulated and path traced in the browser on WebGPU, written in wgpudl." />
+    <meta property="og:image" content="/preview.jpg" />
+
+    <meta name="twitter:card" content="summary_large_image" />
+
+    <link rel="stylesheet" href="../ui/style.css" />
+  </head>
+  <body>
+    <gpu-app src="../particle.gpu"></gpu-app>
+    <script type="module">
+      import { start, resetButton } from '../ui/panel.js'
+      start('Particle cloth', sections => sections.get('Cloth').append(resetButton()))
+    </script>
+  </body>
+</html>

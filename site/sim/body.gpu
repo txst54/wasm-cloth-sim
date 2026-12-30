@@ -1,0 +1,164 @@
+// Position based dynamics (XPBD) for a sheet of particles. Pages choose which
+// constraints to apply between advance() and finish().
+let q = [vec3(0)], v = [vec3(0)], prev = [vec3(0)], pred = [vec3(0)], shown = [vec3(0)]
+let normal = [vec3(0)], rest = [vec3(0)], loose = [1]   // loose is 0 for a pinned vertex, else 1
+let faces = [vec3(0)], topo = nil, clock = 0
+let start = [vec3(0)]                                   // positions when a drag began
+
+// `joined` lists more pairs of vertices that do not collide with each other.
+// The topology then counts them as neighbours, by triangles without an area.
+fn load(points, triangles, joined = []) -> void
+  rest = points; q = points.concat([]); prev = points.concat([]); pred = points.concat([]); shown = points.concat([])
+  start = points.concat([])
+  v = fill(points.len,vec3(0)); normal = fill(points.len,vec3(0)); loose = fill(points.len,1)
+  faces = triangles; topo = topology(mesh(pos: points, index: triangles.concat(joined.map(p -> vec3(p.x,p.y,p.y))).map(t -> list(t)).flat()))
+
+// How many steps of 1/60 s are due, so that a fast display does not speed up
+// the simulation and a slow one does not stall it.
+fn due() -> float
+  clock = min(clock+dt*60,2)
+  let steps = floor(clock+.02)
+  clock -= min(clock,steps)
+  return steps
+
+fn advance(h: float, g: float, keep: float) -> void
+  gpu for i in q.len
+    prev[i] = q[i]
+    v[i] = (v[i]+(0,h*g,0))*keep*loose[i]
+    q[i] += h*v[i]; pred[i] = q[i]
+
+// Pairs of vertices and the distance they should keep.
+fn stretch(pairs, compliance: float, h: float) -> void
+  let soft = compliance/(h*h)
+  gpu for i, a, b, distance in pairs
+    let d = q[b]-q[a], l = length(d), w = loose[a]+loose[b]
+    if l > .0000001 and w > 0
+      let shift = (l-distance)/((w+soft)*l)*d
+      q[a] += loose[a]*shift; q[b] -= loose[b]*shift
+
+// Shape matching moves the corners of a triangle, or of two neighbours,
+// towards the rigid placement of their rest shape that fits best. The rest
+// shape is flat, so the rotation has a closed form.
+struct Fit
+  middle: vec3, u: vec3, w: vec3
+fn fit(middle: vec3, au: vec3, aw: vec3) -> Fit
+  let uu = dot(au,au), uw = dot(au,aw), ww = dot(aw,aw), s = sqrt(max(0,uu*ww-uw*uw))
+  let scale = 1/max(.0000000000001, s*sqrt(uu+ww+2*s))
+  return Fit(middle, scale*((ww+s)*au-uw*aw), scale*((uu+s)*aw-uw*au))
+fn matchTriangles(weight: float) -> void
+  gpu for i, a, b, c in faces
+    let m = (rest[a]+rest[b]+rest[c])/3, u = unit(rest[b]-rest[a]), w = unit(cross(cross(u,rest[c]-rest[a]),u))
+    let ra = rest[a]-m, rb = rest[b]-m, rc = rest[c]-m, now = (q[a]+q[b]+q[c])/3
+    let f = fit(now, q[a]*dot(ra,u)+q[b]*dot(rb,u)+q[c]*dot(rc,u), q[a]*dot(ra,w)+q[b]*dot(rb,w)+q[c]*dot(rc,w))
+    q[a] += weight*loose[a]*(f.middle+dot(ra,u)*f.u+dot(ra,w)*f.w-q[a])
+    q[b] += weight*loose[b]*(f.middle+dot(rb,u)*f.u+dot(rb,w)*f.w-q[b])
+    q[c] += weight*loose[c]*(f.middle+dot(rc,u)*f.u+dot(rc,w)*f.w-q[c])
+fn matchPairs(diamonds, weight: float) -> void
+  gpu for i, a, b, c, d in diamonds
+    let m = (rest[a]+rest[b]+rest[c]+rest[d])/4, u = unit(rest[b]-rest[a]), w = unit(cross(cross(u,rest[c]-rest[a]),u))
+    let ra = rest[a]-m, rb = rest[b]-m, rc = rest[c]-m, rd = rest[d]-m, now = (q[a]+q[b]+q[c]+q[d])/4
+    let au = q[a]*dot(ra,u)+q[b]*dot(rb,u)+q[c]*dot(rc,u)+q[d]*dot(rd,u)
+    let aw = q[a]*dot(ra,w)+q[b]*dot(rb,w)+q[c]*dot(rc,w)+q[d]*dot(rd,w), f = fit(now,au,aw)
+    q[a] += weight*loose[a]*(f.middle+dot(ra,u)*f.u+dot(ra,w)*f.w-q[a])
+    q[b] += weight*loose[b]*(f.middle+dot(rb,u)*f.u+dot(rb,w)*f.w-q[b])
+    q[c] += weight*loose[c]*(f.middle+dot(rc,u)*f.u+dot(rc,w)*f.w-q[c])
+    q[d] += weight*loose[d]*(f.middle+dot(rd,u)*f.u+dot(rd,w)*f.w-q[d])
+
+// Coulomb friction: the share of a sliding motion that a contact takes back.
+FRICTION := .4
+fn rub(slide: vec3, axis: vec3, push: float, sharing: float) -> vec3
+  let t = slide-dot(slide,axis)*axis, l = length(t)
+  if l > .00000001: return min(l/sharing,FRICTION*push)*(t/l)
+  return vec3(0)
+
+// Keep vertices of the sheet apart that are not joined by an edge.
+fn collide(diameter: float) -> void
+  let joined = topo.neighbors
+  gpu for i in q.len
+    for j in near(q,q[i],diameter,buckets: true)
+      if j <= i or j in joined[i]: continue
+      let d = q[j]-q[i], limit = min(diameter,distance(rest[j],rest[i])), d2 = dot(d,d), w = loose[i]+loose[j]
+      if d2 >= limit*limit or d2 < .000000000001 or w == 0: continue
+      let l = sqrt(d2), axis = d/l, push = (limit-l)/w
+      let slip = rub((q[i]-pred[i])-(q[j]-pred[j]),axis,push,w)
+      q[i] -= loose[i]*(push*axis+slip); q[j] += loose[j]*(push*axis+slip)
+
+// Obstacles. Each entry in `solids` switches one kind on.
+let floorAt = -1000, ball = vec4(0), block = vec4(0), turned = mat3(), blockStep = vec3(0)
+let field = [0], fieldLow = vec3(0), fieldCell = 1, fieldSize = vec3(0)   // sampled distances to a mesh
+
+fn fieldAt(p: vec3) -> float = field[p.x+fieldSize.x*(p.y+fieldSize.y*p.z)]
+// The distance to the mesh and its slope, interpolated between the samples.
+fn probe(p: vec3) -> vec4
+  let g = (p-fieldLow)/fieldCell
+  if min(g) < 0 or max(g-fieldSize) >= -1: return (0,1,0,1000)
+  let c = floor(g), f = g-c
+  let a = fieldAt(c), b = fieldAt(c+(1,0,0)), d = fieldAt(c+(0,1,0)), e = fieldAt(c+(1,1,0))
+  let k = fieldAt(c+(0,0,1)), l = fieldAt(c+(1,0,1)), m = fieldAt(c+(0,1,1)), n = fieldAt(c+(1,1,1))
+  let ab = mix(a,b,f.x), de = mix(d,e,f.x), kl = mix(k,l,f.x), mn = mix(m,n,f.x)
+  let slope = (mix(mix(b-a,e-d,f.y),mix(l-k,n-m,f.y),f.z), mix(de-ab,mn-kl,f.z), mix(kl,mn,f.y)-mix(ab,de,f.y))
+  return (normalize(slope), mix(mix(ab,de,f.y),mix(kl,mn,f.y),f.z))
+
+fn touch(r: float) -> void
+  gpu for i in q.len
+    if loose[i] > 0
+      let p = q[i], carried = vec3(0), depth = 0.0, axis = vec3(0,1,0)
+      if ball.w > 0
+        let gap = p-ball.xyz, l = length(gap)
+        if ball.w+r > l and l > 0: axis = gap/l; depth = ball.w+r-l
+      if block.w > 0
+        let local = transpose(turned)*(p-block.xyz), room = block.w+r-abs(local)
+        if min(room) > 0
+          let side = (1,0,0) if room.x <= min(room.y,room.z) else ((0,1,0) if room.y <= room.z else (0,0,1))
+          depth = min(room); axis = turned*(side*sign(local)); carried = blockStep
+      if fieldSize.x > 0
+        let s = probe(p)
+        if s.w < r: axis = s.xyz; depth = r-s.w
+      if depth > 0
+        let at = p+depth*axis
+        p = at-rub(at-pred[i]-carried,axis,depth,1)
+      if p.y-r < floorAt
+        let at = vec3(p.x,floorAt+r,p.z)
+        p = at-rub(at-pred[i],vec3(0,1,0),floorAt+r-p.y,1)
+      q[i] = p
+
+// Hold one vertex at the pointer, or carry the cloth around it along.
+fn grip(picked: float, goal: vec3) -> void
+  if picked < 0: return
+  gpu for i in q.len: if i == picked: q[i] = goal
+fn carry(picked: float, goal: vec3, radius: float, weight: float) -> void
+  if picked < 0: return
+  gpu for i in q.len
+    let away = distance(rest[i],rest[picked])/max(.0001,radius), share = max(0,1-away)
+    if i == picked: q[i] = goal
+    else if share > 0: q[i] += loose[i]*weight*share*(goal+start[i]-start[picked]-q[i])
+fn grabbed() -> void
+  gpu for i in q.len: start[i] = q[i]
+
+fn finish(h: float, fastest: float = 60) -> void
+  gpu for i in q.len
+    let now = (q[i]-prev[i])/h, l = length(now)
+    v[i] = now*min(1,fastest/max(l,.000001))
+    if not (l < 100000): q[i] = prev[i]; v[i] = vec3(0)
+
+fn markShown() -> void
+  gpu for i in q.len: shown[i] = q[i]
+
+// Averaged vertex normals. Every triangle counts by the angle at the vertex.
+fn shade() -> void
+  gpu for i in q.len: normal[i] = vec3(0)
+  gpu for i, a, b, c in faces
+    let n = normalize(cross(q[b]-q[a],q[c]-q[a]))
+    let ab = normalize(q[b]-q[a]), bc = normalize(q[c]-q[b]), ca = normalize(q[a]-q[c])
+    normal[a] += n*acos(clamp(-dot(ab,ca),-1,1)); normal[b] += n*acos(clamp(-dot(bc,ab),-1,1)); normal[c] += n*acos(clamp(-dot(ca,bc),-1,1))
+  gpu for i in q.len: normal[i] = normalize(normal[i])
+
+STRIDE := 1000003
+// The edges that two triangles share: the edge a b and the corners c and d.
+fn diamonds()
+  let across = {}, out = []
+  for t in faces for i, a, b, c in [(t.x,t.y,t.z),(t.y,t.z,t.x),(t.z,t.x,t.y)]
+    let key = min(a,b)*STRIDE+max(a,b), other = across[key]
+    if other == nil: across[key] = c
+    else: out.push((min(a,b),max(a,b),other,c))
+  return out

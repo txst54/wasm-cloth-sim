@@ -1,0 +1,62 @@
+// A clean white box in the open on a warm, sunny afternoon. It has a floor and
+// two walls. The other two sides and the top are open, towards the sun and the
+// landscape behind the viewer. A wall is only there when seen from inside, so
+// that it never hides what is in the box. The raster view and the path tracer read the same functions.
+// Light is given as irradiance over pi, so a diffuse surface returns
+// tint * light.
+import noise from "noise.gpu"
+
+SUN := unit((.62,.66,.44))
+SUN_POWER := (4.9,3.75,2.5)
+SUN_RADIUS := .024
+HAZE := (1.12,1.16,1.12)
+ZENITH := (.23,.46,.98)
+MEADOW := (.125,.165,.045)
+
+let groundHeight = -.6
+
+fn sky(ray: vec3) -> vec3
+  let up = max(ray.y,0), glow = max(dot(ray,SUN),0)
+  let color = mix(HAZE, ZENITH, clamp(up*1.7,0,1)**.6)
+  return color + (1,.62,.30)*(.30*glow**5 + .55*glow**48)
+
+// What the camera sees where no surface is hit: the sky with thin clouds, the
+// disc of the sun and a line of hills.
+fn horizon(ray: vec3) -> vec3
+  let color = sky(ray), around = atan2(ray.z,ray.x)
+  if ray.y > .02
+    let at = ray.xz/(ray.y+.12), cloud = noise.fbm(at*1.1+(3,8))
+    color = mix(color, (2.3,2.1,1.85), .7*smoothstep(.52,.80,cloud)*smoothstep(.02,.22,ray.y))
+  color += SUN_POWER*3*smoothstep(1-SUN_RADIUS**2, 1-.35*SUN_RADIUS**2, dot(ray,SUN))
+  let far = .045+.03*sin(around*3+1)+.016*sin(around*7.3)+.007*sin(around*17)
+  let near = .018+.017*sin(around*4.1+2.2)+.008*sin(around*11.7)
+  color = mix(color, (.60,.74,.82), .8*smoothstep(.003,-.003,ray.y-far))
+  return mix(color, (.36,.46,.30), .85*smoothstep(.002,-.002,ray.y-near))
+
+WHITE := (.80,.80,.80)
+WALL := 3.2             // from the middle to the walls at -x and -z
+OPEN := 6.5             // and to the open sides
+TALL := 4.6
+fn ground(p: vec3) -> vec3
+  if min(p.xz) > -WALL-.05 and max(p.xz) < OPEN: return WHITE
+  return MEADOW*(.55+.9*noise.fbm(p.xz*9)+.35*noise.fbm(p.xz*2.3))
+// The distance to the wall at -x (sideways) or at -z, or -1.
+fn wall(origin: vec3, ray: vec3, sideways: bool) -> float
+  let from = origin.x if sideways else origin.z, along = ray.x if sideways else ray.z
+  if along >= 0 or from <= -WALL: return -1
+  let t = (-WALL-from)/along, p = origin+t*ray, across = p.z if sideways else p.x
+  if across < -WALL or across > OPEN or p.y < groundHeight or p.y > groundHeight+TALL: return -1
+  return t
+
+// About how much light arrives in the box from everywhere but the sun, for a
+// surface that faces n: sky from above and in front, bounced sun from the rest.
+fn fill(n: vec3) -> vec3
+  let w = n*n
+  return w.x*((1.75,1.55,1.30) if n.x < 0 else (1.45,1.45,1.40)) + w.y*((1.22,1.16,1.14) if n.y > 0 else (2.15,1.80,1.36)) + w.z*((1.60,1.45,1.25) if n.z < 0 else (1.45,1.45,1.40))
+// Corners get less of it.
+fn corner(p: vec3) -> float
+  if min(p.xz) < -WALL-.05 or max(p.xz) > OPEN: return 1
+  return 1-.30*(exp(-2.2*(p.x+WALL))+exp(-2.2*(p.z+WALL))+exp(-2.2*max(0,p.y-groundHeight)))
+
+// Air between the camera and a distant surface.
+fn air(color: vec3, distance: float) -> vec3 = mix(color, HAZE*.8, 1-exp(-.009*max(0,distance-4)))

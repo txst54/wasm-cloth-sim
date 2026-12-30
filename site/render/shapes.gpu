@@ -1,0 +1,39 @@
+// Flat drawings: closed shapes with holes, and lines. The fragment function
+// measures the distance to every edge of its shape, so edges are smooth at any
+// size and no triangulation is needed.
+let edges = [vec4(0)]                  // from, to
+let bounds = [], spans = [], places = [], tints = [], strokes = []
+let offset = vec2(0), zoom = 1         // drawing units to pixels, y down
+let base = mesh(pos: [(0,0),(1,0),(1,1),(0,0),(1,1),(0,1)])
+
+fn clear() -> void: edges = []; bounds = []; spans = []; places = []; tints = []; strokes = []
+// Loops of points, in the frame `place` = (x, y, turn). With `stroke` pixels
+// around the filled inside. A stroke below 0 leaves the shape open and empty.
+fn add(loops, place: vec3, tint: vec4, stroke: float) -> void
+  let first = edges.len, low = loops[0][0], high = low
+  for loop in loops
+    for i, p in loop
+      low = min(low,p); high = max(high,p)
+      if stroke < 0 and i == 0: continue
+      edges.push((loop[i-1],p))
+  bounds.push((low,high)); spans.push((first,edges.len-first)); places.push(place); tints.push(tint); strokes.push(stroke)
+fn line(points, tint: vec4, width: float) -> void: add([points],vec3(0),tint,-width)
+fn dot2(at: vec2, radius: float, tint: vec4) -> void: line([at,at+(.00001,0)],tint,2*radius)
+
+fn inFrame(pos: vec2, box: vec4, stroke: float) -> vec2 = mix(box.xy,box.zw,pos)+(2*pos-1)*(abs(stroke)+2)/zoom
+fn corner(pos: vec2, box: vec4, place: vec3, stroke: float) -> vec4
+  let p = inFrame(pos,box,stroke), c = cos(place.z), s = sin(place.z)
+  let at = (place.xy+(p.x*c-p.y*s,p.x*s+p.y*c))*zoom+offset
+  return (2*at.x/width-1,1-2*at.y/height,0,1)
+fn ink(inFrame: vec2, span: vec2, tint: vec4, stroke: float) -> vec4
+  let far = 1000000.0, inside = false, p = inFrame
+  for i in 0..span.y
+    let e = edges[span.x+i], a = e.xy, b = e.zw, ab = b-a
+    far = min(far,length(p-a-ab*clamp(dot(p-a,ab)/max(.000000000001,dot(ab,ab)),0,1)))
+    if (a.y > p.y) != (b.y > p.y) and p.x < (b.x-a.x)*(p.y-a.y)/(b.y-a.y)+a.x: inside = not inside
+  let border = clamp(abs(stroke)/2-far*zoom+.5,0,1)*(tint.w if stroke < 0 else 1), fill = 0.0
+  if inside and stroke > 0: fill = tint.w
+  return (tint.xyz,max(border,fill))
+
+fn show() -> void
+  if spans.len: draw base with corner, ink, box: bounds, place: places, span: spans, tint: tints, stroke: strokes, flat: ["span","tint","stroke"], blend: "alpha", depth: false, cull: false

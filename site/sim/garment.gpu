@@ -1,0 +1,177 @@
+// Sewing patterns: flat panels and the seams between them become one mesh.
+//
+// A seam joins a run of boundary vertices of one panel to a run of another one,
+// or of the same panel for a tube. Both runs are divided into the same number
+// of evenly spaced stitches, which become vertices of the mesh. The longer side
+// therefore gathers when the stitches are pulled together.
+import ears from "crease.gpu"
+STRIDE := 1000003
+let points = [], triangles = [], seams = [], panels = [], problem = ""   // the result
+// panels: [name, first vertex, end]
+
+// The panels while seams are added: corner positions, the vertex of the drawing
+// that each one came from (or -1), and the current way around.
+let spots = [], origins = [], loops = []
+let opposite = {}                              // triangulation: see insert()
+
+// Where the run of drawn vertices `chain` lies on the way around panel p:
+// [position of its first vertex, of its last, direction], or nil.
+fn findRun(p, chain)
+  let loop = loops[p], n = loop.len
+  if chain.len < 2: problem = "a seam needs at least 2 vertices on each side"; return nil
+  let first = -1
+  for i, v in loop: if origins[p][v] == chain[0]: first = i
+  if first >= 0
+    for way in [1,-1]
+      let at = first, good = true
+      for want in chain[1..chain.len]
+        at = (at+way+n)%n
+        if origins[p][loop[at]] != want: good = false; break
+      if good and at != first: return [first,at,way]
+  problem = "a seam must follow neighbouring vertices of its panel, and may not go all the way around"
+  return nil
+
+// Divide that run into `count` stitches. Returns their vertices in the order
+// of the seam. The two ends stay the same vertices, so that seams that meet in
+// a corner share it.
+fn divide(p, run, count)
+  let loop = loops[p], n = loop.len
+  let low = run[0] if run[2] > 0 else run[1], high = run[1] if run[2] > 0 else run[0]
+  let old = [loop[(low+k)%n] for k in (high-low+n)%n+1], line = [spots[p][v] for v in old]
+  let along = [0]
+  for i in 1..line.len: along.push(along[-1]+distance(line[i-1],line[i]))
+  let fresh = [], part = 1
+  for k in count
+    if k == 0: fresh.push(old[0]); continue
+    if k == count-1: fresh.push(old[-1]); continue
+    let target = along[-1]*k/(count-1)
+    while part < line.len-1 and along[part] < target: part += 1
+    let at = mix(line[part-1],line[part],(target-along[part-1])/max(.0000001,along[part]-along[part-1]))
+    fresh.push(spots[p].len)
+    spots[p] = spots[p].concat([at]); origins[p] = origins[p].concat([-1])
+  let rest = [loop[(high+1+k)%n] for k in (low-high-1+n)%n]
+  loops[p] = fresh.concat(rest)
+  return fresh if run[2] > 0 else fresh.reverse()
+
+fn within(p, outline) -> bool
+  let odd = false, b = outline[-1]
+  for a in outline
+    if (a.y > p.y) != (b.y > p.y) and p.x < (b.x-a.x)*(p.y-a.y)/(b.y-a.y)+a.x: odd = not odd
+    b = a
+  return odd
+fn awayFrom(p, outline) -> float
+  let best = 1000000, a = outline[-1]
+  for b in outline
+    let ab = b-a, t = clamp(dot(p-a,ab)/max(.0000000001,dot(ab,ab)),0,1)
+    best = min(best,distance(p,a+t*ab)); a = b
+  return best
+
+// ── Delaunay triangulation inside an outline ──
+// opposite[a*STRIDE+b] is the corner c of the triangle a b c. The outline is
+// triangulated first. Its edges have a triangle on one side only and are never
+// flipped, so the shape is kept.
+let net = []
+fn put(a, b, c) -> void: opposite[a*STRIDE+b] = c; opposite[b*STRIDE+c] = a; opposite[c*STRIDE+a] = b
+fn turned(a, b, c) -> float
+  let p = net[a], q = net[b], r = net[c]
+  return (q.x-p.x)*(r.y-p.y)-(q.y-p.y)*(r.x-p.x)
+fn encloses(a, b, c, d) -> bool
+  let o = net[d], p = net[a], q = net[b], r = net[c]
+  let ax = p.x-o.x, ay = p.y-o.y, bx = q.x-o.x, by = q.y-o.y, cx = r.x-o.x, cy = r.y-o.y
+  return (ax*ax+ay*ay)*(bx*cy-cx*by)-(bx*bx+by*by)*(ax*cy-cx*ay)+(cx*cx+cy*cy)*(ax*by-bx*ay) > .0000000001
+fn improve(edges) -> void
+  let open = edges, turns = 0
+  while open.len and turns < 200000
+    let e = open.pop(), a = e.x, b = e.y, c = opposite[a*STRIDE+b], d = opposite[b*STRIDE+a]
+    if c == nil or d == nil or not encloses(a,b,c,d): continue
+    turns += 1
+    opposite.remove(a*STRIDE+b); opposite.remove(b*STRIDE+a)
+    put(a,d,c); put(d,b,c)
+    open.push((a,d)); open.push((d,b)); open.push((b,c)); open.push((c,a))
+let near = [0,1]
+fn insert(v) -> void
+  let a = near[0], b = near[1]
+  if opposite[a*STRIDE+b] == nil
+    for key in opposite.keys(): a = floor(key/STRIDE); b = key%STRIDE; break
+  // Walk towards the new vertex.
+  let c = opposite[a*STRIDE+b], steps = 0
+  while steps < 5000
+    steps += 1
+    if turned(b,c,v) < 0 and opposite[c*STRIDE+b] != nil: a = c; c = opposite[a*STRIDE+b]
+    else if turned(c,a,v) < 0 and opposite[a*STRIDE+c] != nil: b = a; a = c; let k = opposite[b*STRIDE+a]; a = b; b = c; c = k
+    else if turned(a,b,v) < 0 and opposite[b*STRIDE+a] != nil: let k = a; a = b; b = k; c = opposite[a*STRIDE+b]
+    else: break
+  // The walk can stop at an outline that bends inwards. Then look everywhere.
+  if min(turned(a,b,v),turned(b,c,v),turned(c,a,v)) < -.0000001
+    let found = false
+    for key in opposite.keys()
+      a = floor(key/STRIDE); b = key%STRIDE; c = opposite[key]
+      if min(turned(a,b,v),turned(b,c,v),turned(c,a,v)) >= -.0000001: found = true; break
+    if not found: return
+  for i in 3
+    if turned(a,b,v) > .0000001: let k = a; a = b; b = c; c = k; continue
+    // On the edge a b: split the triangles on both sides.
+    let d = opposite[b*STRIDE+a]
+    if d == nil: return
+    opposite.remove(a*STRIDE+b); opposite.remove(b*STRIDE+a)
+    put(v,b,c); put(a,v,c); put(v,a,d); put(b,v,d)
+    near = [v,b]; improve([(b,c),(c,a),(a,d),(d,b)])
+    return
+  put(a,b,v); put(b,c,v); put(c,a,v)
+  near = [v,a]; improve([(a,b),(b,c),(c,a)])
+
+fn fillOutline(outline, edge: float)
+  net = outline; opposite = {}; ears.points = outline
+  let area = 0
+  for i, p in outline: area += outline[i-1].x*p.y-p.x*outline[i-1].y
+  let order = [i for i in outline.len]
+  if area < 0: order = order.reverse()
+  let all = []
+  for t in ears.triangulate(order): put(t.x,t.y,t.z); all.push((t.x,t.y)); all.push((t.y,t.z)); all.push((t.z,t.x))
+  if all.len == 0: return []
+  improve(all); near = [all[0].x,all[0].y]
+  let low = min(outline), high = max(outline), count = ceil((high-low)/edge)
+  for y in 0..=count.y for x in 0..=count.x
+    let p = low+edge*(x,y)
+    if within(p,outline) and awayFrom(p,outline) >= .5*edge: net.push(p); insert(net.len-1)
+  let out = []
+  for key in opposite.keys()
+    let a = floor(key/STRIDE), b = key%STRIDE, c = opposite[key]
+    if a < b and a < c and turned(a,b,c) > .000000001: out.push((a,b,c))
+  return out
+
+// Fills points, triangles, seams and panels, or sets `problem`.
+fn sew(spec) -> bool
+  points = []; triangles = []; seams = []; panels = []; problem = ""
+  if spec == nil or spec.panels == nil or spec.panels.len == 0: problem = "the garment has no panels"; return false
+  spots = [[(q[0],q[1]) for q in p.boundary] for p in spec.panels]
+  origins = [[i for i in s.len] for s in spots]; loops = [[i for i in s.len] for s in spots]
+  let stitches = [], edge = max(.01,spec.target_edge_length or .08)
+  for seam in spec.seams or []
+    let a = seam.panel_a, b = seam.panel_b
+    if max(a,b) >= loops.len: problem = "a seam names a panel that does not exist"; return false
+    let count = max(2,seam.stitch_count or max(seam.chain_a.len,seam.chain_b.len))
+    // Find the second run after the first is divided: on the same panel its
+    // position has changed.
+    let run = findRun(a,seam.chain_a)
+    if run == nil: return false
+    let first = divide(a,run,count)
+    run = findRun(b,seam.chain_b)
+    if run == nil: return false
+    let second = divide(b,run,count)
+    for k in count: stitches.push([a,first[k],b,second[k]])
+  let places = []
+  for p, loop in loops
+    let outline = [spots[p][v] for v in loop], start = points.len, name = spec.panels[p].id
+    if outline.len < 3: problem = "panel {name} needs at least 3 points"; return false
+    let found = fillOutline(outline,edge)
+    if found.len == 0: problem = "panel {name} could not be triangulated"; return false
+    for t in found: triangles.push(t+vec3(start))
+    points.extend([(q,0) for q in net])
+    let place = {}
+    for i, v in loop: place[v] = start+i
+    places.push(place); panels.push([name,start,points.len])
+  for s in stitches
+    let a = places[s[0]][s[1]], b = places[s[2]][s[3]]
+    if a != nil and b != nil and a != b: seams.push((a,b))
+  return true

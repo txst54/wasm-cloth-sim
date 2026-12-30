@@ -1,0 +1,15 @@
+// Cloth that falls on a ball, with collisions between all particles.
+canvas(title: "psim — particle cloth simulation")
+import body from "sim/body.gpu"
+import "sim/page.gpu"
+import "sim/drape.gpu"
+
+fn placeCloth() -> void: weave((0,1.5,0),1.8)
+ball = (0,0,0,.4)
+body.ball = ball; body.floorAt = -.4; world.groundHeight = -.4
+view.frameAt((0,.12,0), 3.4, .55, .22); view.lowest = -.3
+placeCloth()
+on frame
+  view.walk()
+  for k in body.due(): simulate()
+  present()

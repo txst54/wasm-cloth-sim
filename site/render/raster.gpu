@@ -1,0 +1,79 @@
+// The fast view: sunlight with a shadow map, and an estimate of the light from
+// the sky and the ground.
+
+let shadow = target(2048,2048,"depth"), shadowReach = 2.2, shadowCenter = vec3(0)
+sunView := translate((0,0,.5))*scale((1,1,.5))*ortho(-shadowReach,shadowReach,-shadowReach,shadowReach,.1,30)*lookat(shadowCenter+12*world.SUN,shadowCenter)
+let wallQuad = mesh(pos: [(0,0,0),(1,0,0),(1,1,0),(0,0,0),(1,1,0),(0,1,0)])
+let globe = sphere(radius: 1, detail: 5), cube = box(size: vec3(2)), plot = grid(2, vec3(0), 160)
+
+fn fromSun(pos: vec4) -> vec4 = sunView*(pos.xyz,1)
+fn standing(pos: vec4) -> vec3 = pos.xyz
+fn facing(pos: vec4) -> vec3 = code.decode(pos.w)
+
+SHADOW_TAPS := 12
+fn sunlit(p: vec3, n: vec3) -> float
+  let clip = sunView*(p+n*.006,1), at = clip.xy*(.5,-.5)+.5, sum = 0.0
+  if min(at) < 0 or max(at) > 1: return 1
+  let slope = .0006+.0009*(1-abs(dot(n,world.SUN))), turn = 6.283*fract(sin(dot(fragCoord.xy,(12.99,78.23)))*43758.5)
+  for i in SHADOW_TAPS
+    let a = 2.4*i+turn, r = 2.6*sqrt((i+.5)/SHADOW_TAPS)
+    sum += sample(shadow, at+r*(cos(a),sin(a))/2048, clamp(clip.z-slope,0,1))
+  return sum/SHADOW_TAPS
+
+fn lit(p: vec3, n: vec3, tint: vec3, open: float) -> vec3
+  let away = distance(p,view.cam.eye), sun = max(0,dot(n,world.SUN))
+  if sun > 0: sun *= sunlit(p,n)
+  let color = tint*(world.SUN_POWER*sun+open*world.fill(n))
+  return tone.gamma(tone.filmic(world.air(color,away)*exposure))
+
+fn paintSheet(pos: vec4, facing: vec3, tint: vec4) -> vec3
+  let flatNormal = unit(facing), toEye = view.cam.eye-pos.xyz, away = dot(flatNormal,toEye) < 0
+  let n = -flatNormal if away else flatNormal
+  let open = .62+.38*smoothstep(0,.5,pos.y-world.groundHeight)
+  return lit(pos.xyz, n, backTint if away and tint.w > 0 else tint.xyz, open)
+
+fn placeBall(pos: vec3) -> vec3 = ball.xyz+ball.w*pos
+fn ballShadow(pos: vec3) -> vec4 = sunView*(placeBall(pos),1)
+fn paintBall(pos: vec3) -> vec3
+  let n = unit(pos)
+  return lit(placeBall(pos), n, ballTint, .8+.2*n.y)
+fn placeBlock(pos: vec3) -> vec3 = block.xyz+blockTurn*(block.w*pos)
+fn blockShadow(pos: vec3) -> vec4 = sunView*(placeBlock(pos),1)
+// One normal for each face, so that the edges stay sharp.
+fn paintBlock(pos: vec3) -> vec3
+  let a = abs(pos), n = sign(pos)*((1,0,0) if a.x > max(a.y,a.z) else ((0,1,0) if a.y > a.z else (0,0,1)))
+  return lit(placeBlock(pos), blockTurn*n, grain(pos*block.w,n), .95)
+
+fn lay(pos: vec3) -> vec3 = (pos.x,world.groundHeight,pos.z)
+fn paintGround(pos: vec3) -> vec3
+  let p = lay(pos), up = vec3(0,1,0), open = 1.0
+  if ball.w > 0
+    // The ball hides part of the sky from the ground next to it.
+    let v = ball.xyz-p, d = length(v)
+    open -= .9*max(0,v.y/d)*(ball.w/d)**2
+  return lit(p, up, world.ground(p), open-1+openness(p))
+
+// Leave out the plane that p itself is on.
+fn openness(p: vec3) -> float = world.corner(p)+.30
+fn sideWall(pos: vec3) -> vec3 = (-world.WALL, world.groundHeight+pos.y*world.TALL, mix(-world.WALL,world.OPEN,pos.x))
+fn rearWall(pos: vec3) -> vec3 = (mix(-world.WALL,world.OPEN,pos.x), world.groundHeight+pos.y*world.TALL, -world.WALL)
+fn paintSide(pos: vec3) -> vec3 = lit(sideWall(pos),vec3(1,0,0),world.WHITE,openness(sideWall(pos)))
+fn paintRear(pos: vec3) -> vec3 = lit(rearWall(pos),vec3(0,0,1),world.WHITE,openness(rearWall(pos)))
+
+fn backdrop(uv: vec2) -> vec3
+  let p = (2*uv-1)*(width/height,-1)*tan(view.cam.fov*pi/360)
+  let ray = unit(p.x*view.cam.right+p.y*view.cam.up-view.cam.back)
+  return tone.gamma(tone.filmic(world.horizon(ray)*exposure))
+
+fn rasterize(sheets: bool = true) -> void
+  let soft = mesh(pos: tree.corner, tint: tints)
+  if sheets: draw soft with fromSun to shadow, cull: false
+  if ball.w > 0: draw globe with ballShadow to shadow, cull: false
+  if block.w > 0: draw cube with blockShadow to shadow, cull: false
+  draw screen with backdrop, depth: false
+  draw plot with lay, paintGround, cull: false
+  if view.cam.eye.x > -world.WALL: draw wallQuad with sideWall, paintSide, cull: false
+  if view.cam.eye.z > -world.WALL: draw wallQuad with rearWall, paintRear, cull: false
+  if sheets: draw soft with standing, paintSheet, cull: false, flat: "tint"
+  if ball.w > 0: draw globe with placeBall, paintBall, cull: false
+  if block.w > 0: draw cube with placeBlock, paintBlock, cull: false
